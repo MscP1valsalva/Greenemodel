@@ -17,6 +17,7 @@ Functions in this file:
     normal_beats          - which beat intervals are normal, and which span a Finapres calibration
     systolic_blood_peaks  - find the heartbeats (systolic peaks) in a blood pressure curve
     mean_artial_pressure  - the mean arterial pressure (MAP) of each heartbeat
+    pulse_pressure        - the pulse pressure (systolic minus diastolic) of each heartbeat
     beat_averge           - moving average over a number of beats (e.g. 5), to smooth heart rate or MAP
     choose_subject        - let you choose a measurement file in the terminal
 
@@ -234,7 +235,7 @@ def systolic_blood_peaks(signal, fs):
     # calibration (see normal_beats), because they are not one real heartbeat
     rr = (np.diff(peaks) / fs)[normal_beats(signal, peaks, fs)]
 
-    return peaks, rr
+    return peaks, rr, local_pulse
 
 
 def mean_artial_pressure(signal, peaks, fs):
@@ -285,6 +286,37 @@ def mean_artial_pressure(signal, peaks, fs):
 
     # Turn the list into a numpy array, so you can calculate with it
     return np.array(map_beat), beat_end
+
+
+def pulse_pressure(signal, peaks, fs):
+    """
+        signal : blood pressure signal (numpy array) \n
+        peaks : sample numbers of the systolic peaks, from systolic_blood_peaks \n
+        fs : sampling frequency of the recording [Hz] (float) \n
+
+        Calculates the pulse pressure of each heartbeat: the systolic peak minus
+        the lowest pressure before the next peak (the diastolic pressure of that
+        beat). Both come from the same blood pressure curve.
+
+        Returns: \n
+        pp_beat : pulse pressure of each beat [mmHg] \n
+        beat_end : sample number where each beat ends (the next peak).
+                   Use t[beat_end] to get the time of each value.
+
+        Beats that span a Finapres calibration are skipped (see normal_beats),
+        the same as in mean_artial_pressure, so value k of both belongs to the
+        same beat.
+    """
+    normal_beat = normal_beats(signal, peaks, fs)
+    beat_start = peaks[:-1][normal_beat]
+    beat_end = peaks[1:][normal_beat]
+
+    # signal[start] is the systolic peak, signal[start:end].min() the lowest
+    # pressure before the next peak
+    pp_beat = [signal[start] - signal[start:end].min()
+               for start, end in zip(beat_start, beat_end)]
+
+    return np.array(pp_beat), beat_end
 
 
 def beat_averge(window_samples, beats):
@@ -392,7 +424,7 @@ if __name__ == "__main__":
 
         # --- Blood pressure ---
         bp = df["Sys BP"].to_numpy() * adc_finapres               # [V] -> [mmHg]
-        bp_peaks, rr = systolic_blood_peaks(bp, fs)
+        bp_peaks, rr, _ = systolic_blood_peaks(bp, fs)
         heart_rate = np.array(60 / rr)       # heart rate for each beat [bpm] (60 s / time per beat)
         map_beat, beat_end = mean_artial_pressure(bp, bp_peaks, fs)
 

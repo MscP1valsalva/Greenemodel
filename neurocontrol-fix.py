@@ -257,7 +257,7 @@ def filling_rhs(t, x, Ved,cycle_offset):
     dx3 = (-x3 - RL * x4) / (CL * (R1 + RL))
     dx4 = (-x4 / L) * (Rb + R1*RL/(R1+RL) + R2*RR/(R2+RR)) \
           + RL * x3 / (L * (R1 + RL)) \
-          - RR * x1 / (L * (R2 + RR))
+          - RR * x1 / (L * (R2 + RR)) + (ITP(t+cycle_offset)/L)
     return [dx1, dx2, dx3, dx4]
 
 def ejection(t, x, Ved, cycle_offset):
@@ -288,7 +288,7 @@ def ejection(t, x, Ved, cycle_offset):
     dx1 = (-x1 + RR * x4) / (CR * (R2 + RR))
     dx2 = (-(R1+RL)*((E_H(Ved,t)*x2)+ITP(t+cycle_offset))+RL*x3-R1*RL*x4) / RT # +RL*x3 is correct, see the docstring
     dx3 = (RL * (E_H(Ved,t)*x2+ITP(t+cycle_offset))-(RL+Ra)*x3-RL*Ra*x4) / (CL * RT)
-    dx4 = (-RR* x1 / (L*(R2+RR))) + (R1*RL*((E_H(Ved,t)*x2)+ITP(t+cycle_offset))+RL*Ra*x3-(R1*RL*Ra+RG*RT)*x4) / (L*RT)
+    dx4 = (-RR* x1 / (L*(R2+RR))) + (R1*RL*((E_H(Ved,t)*x2)+ITP(t+cycle_offset))+RL*Ra*x3-(R1*RL*Ra+RG*RT)*x4) / (L*RT) + (ITP(t+cycle_offset)/L)
     return [dx1, dx2, dx3, dx4]
 
 def isovolumic(t, x, Ved, cycle_offset):
@@ -309,7 +309,7 @@ def isovolumic(t, x, Ved, cycle_offset):
     dx3 = (-x3-RL*x4) / (CL * (R1 + RL))
     dx4 = (-x4 / L) * (Rb + R1*RL/(R1+RL) + R2*RR/(R2+RR)) \
           + RL * x3 / (L * (R1 + RL)) \
-          - RR * x1 / (L * (R2 + RR))
+          - RR * x1 / (L * (R2 + RR)) + (ITP(t+cycle_offset)/L)
     return [dx1, dx2, dx3, dx4]
 
 def P_A(x3, dx3):

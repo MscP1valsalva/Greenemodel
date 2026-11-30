@@ -29,7 +29,7 @@ from matplotlib import pyplot as plt
 
 from load_model import run_greene_model, sample
 from preprocessing import (DATA_DIR, load_data, systolic_blood_peaks, choose_subject,
-                           mean_artial_pressure, normal_beats, beat_averge, BEAT_WINDOW)
+                           mean_artial_pressure, pulse_pressure, normal_beats, beat_averge, BEAT_WINDOW)
 
 
 def valid_samples(signal, bp_peaks, fs):
@@ -144,6 +144,24 @@ def heart_rate_curve(signal, peaks, t, fs, window=1):
     return np.interp(t, t[beat_end], hr)
 
 
+def pulse_pressure_curve(signal, peaks, t, fs, window=1):
+    """
+        signal : blood pressure (numpy array) \n
+        peaks : sample numbers of the systolic peaks (numpy array) \n
+        t : time axis of the signal [s] (numpy array) \n
+        fs : sampling frequency [Hz] \n
+        window : number of beats to average over (beat_averge), 1 = no averaging \n
+
+        The pulse pressure of each beat (pulse_pressure in preprocessing.py),
+        turned into a curve with one value per sample, the same way as map_curve.
+
+        Returns the pulse pressure curve [mmHg], with the same length as t.
+    """
+    pp_beat, beat_end = pulse_pressure(signal, peaks, fs)
+    pp_beat = beat_averge(window, pp_beat)         # average over `window` beats
+    return np.interp(t, t[beat_end], pp_beat)
+
+
 def compare_all_subjects(pa_model, fs, adc_finapres):
     """
         pa_model : sampled model pressure [mmHg] (numpy array) \n
@@ -158,17 +176,17 @@ def compare_all_subjects(pa_model, fs, adc_finapres):
 
         Returns: \n
         table : a table (pandas DataFrame) with one row per subject and the
-                columns: heart_rate, r, rmse, r_map, rmse_map, used_percent.
+                columns: heart_rate, r, rmse, r_map, rmse_map, r_pp, rmse_pp, used_percent.
                 Use table.mean() and table.std() to get the mean and standard
                 deviation over all subjects. \n
         curves : a dictionary with the curves of each subject, so they can be
                  plotted later without calculating them again, e.g.
                  curves["subj 2.1"]["t"] is the time axis of subj 2.1.
                  The keys inside are: t, bp, pa, map_measurement, map_model,
-                 hr_measurement, hr_model, valid
+                 hr_measurement, hr_model, pp_measurement, pp_model, valid
     """
     # The model is the same for every subject, so find its peaks only once
-    model_peaks, _ = systolic_blood_peaks(pa_model, fs)
+    model_peaks, _, _ = systolic_blood_peaks(pa_model, fs)
 
     results = []    # one dictionary of numbers per subject, turned into a table at the end
     curves = {}     # the curves of each subject, for plotting
@@ -180,7 +198,7 @@ def compare_all_subjects(pa_model, fs, adc_finapres):
 
         # --- Load the measurement and find its peaks (once) ---
         bp = load_data(file.name, fs)["Sys BP"].to_numpy() * adc_finapres   # [V] -> [mmHg]
-        bp_peaks, rr = systolic_blood_peaks(bp, fs)
+        bp_peaks, rr, _ = systolic_blood_peaks(bp, fs)
 
         # --- Same time axis ---
         # The model and the measurement usually have different lengths. Only
@@ -206,6 +224,11 @@ def compare_all_subjects(pa_model, fs, adc_finapres):
         map_model = map_curve(pa_cut, model_peaks_cut, t, fs)
         r_map, rmse_map = compare(map_measurement, map_model, valid)
 
+        # --- Compare pulse pressure ---
+        pp_measurement = pulse_pressure_curve(bp_cut, bp_peaks_cut, t, fs)
+        pp_model = pulse_pressure_curve(pa_cut, model_peaks_cut, t, fs)
+        r_pp, rmse_pp = compare(pp_measurement, pp_model, valid)
+
         # --- Save the numbers of this subject (one row of the table) ---
         results.append({
             "subject": name,
@@ -214,6 +237,8 @@ def compare_all_subjects(pa_model, fs, adc_finapres):
             "rmse": rmse,
             "r_map": r_map,
             "rmse_map": rmse_map,
+            "r_pp": r_pp,
+            "rmse_pp": rmse_pp,
             # valid.mean() is the fraction of True values, so x100 gives the percentage used
             "used_percent": 100 * valid.mean(),
         })
@@ -229,6 +254,8 @@ def compare_all_subjects(pa_model, fs, adc_finapres):
             "map_model": map_curve(pa_cut, model_peaks_cut, t, fs, BEAT_WINDOW),
             "hr_measurement": heart_rate_curve(bp_cut, bp_peaks_cut, t, fs, BEAT_WINDOW),
             "hr_model": heart_rate_curve(pa_cut, model_peaks_cut, t, fs, BEAT_WINDOW),
+            "pp_measurement": pulse_pressure_curve(bp_cut, bp_peaks_cut, t, fs, BEAT_WINDOW),
+            "pp_model": pulse_pressure_curve(pa_cut, model_peaks_cut, t, fs, BEAT_WINDOW),
             "valid": valid,
         }
 
@@ -280,7 +307,7 @@ def valsalva_phases(start, durations=PHASE_DURATIONS):
     return phases
 
 
-def plot_subject(name, c, vm_start=VM_START, fontsize=15, figsize=(7, 10)):
+def plot_subject(name, c, vm_start=VM_START, fontsize=15, figsize=(7, 13)):
     """
         name : subject name, used as the title (string) \n
         c : the curves of this subject, e.g. curves["subj 2.1"] from compare_all_subjects \n
@@ -288,17 +315,18 @@ def plot_subject(name, c, vm_start=VM_START, fontsize=15, figsize=(7, 10)):
         fontsize : size of all the text in the figure \n
         figsize : (width, height) of the figure [inches] \n
 
-        Three plots above each other with a shared time axis:
+        Four plots above each other with a shared time axis:
         (a): the blood pressure curves, to see the shape of the beats.
         (b): the MAP with its own y-axis, so its slow changes are visible
              (in the top plot they would look flat next to the big pulses).
         (c): the heart rate.
-        The samples that were left out (calibrations) are grey in all three.
+        (d): the pulse pressure (systolic minus diastolic of each beat).
+        The samples that were left out (calibrations) are shaded in all four.
         One legend for the whole figure sits above plot (a).
     """
-    # sharex=True: zooming in one plot zooms in all three
+    # sharex=True: zooming in one plot zooms in all four
     # figsize = (width, height) of the figure in inches
-    fig, (ax1, ax2, ax3) = plt.subplots(3, 1, sharex=True, figsize=figsize)
+    fig, (ax1, ax2, ax3, ax4) = plt.subplots(4, 1, sharex=True, figsize=figsize)
     linewidth = 0.5
     linewidth_bottom = 2
     ax1.set_xlim((50, 100))
@@ -317,10 +345,15 @@ def plot_subject(name, c, vm_start=VM_START, fontsize=15, figsize=(7, 10)):
     ax3.plot(c["t"], c["hr_measurement"], linewidth=linewidth_bottom)
     ax3.plot(c["t"], c["hr_model"], linewidth=linewidth_bottom)
     ax3.set_ylabel("HR [bpm]", fontsize=fontsize)
-    ax3.set_xlabel("Time [s]", fontsize=fontsize)
     ax3.set_title("(c)", fontsize=fontsize)
 
-    for ax in (ax1, ax2, ax3):
+    ax4.plot(c["t"], c["pp_measurement"], linewidth=linewidth_bottom)
+    ax4.plot(c["t"], c["pp_model"], linewidth=linewidth_bottom)
+    ax4.set_ylabel("PP [mmHg]", fontsize=fontsize)
+    ax4.set_xlabel("Time [s]", fontsize=fontsize)
+    ax4.set_title("(d)", fontsize=fontsize)
+
+    for ax in (ax1, ax2, ax3, ax4):
         # Grey areas where valid is False (~ means "not"): the samples left out.
         # transform=get_xaxis_transform() makes the grey area go from the bottom
         # (0) to the top (1) of each plot, whatever the y-values are
@@ -376,7 +409,7 @@ if __name__ == "__main__":
     print("Running the model...")
     t_model, pa_model = run_greene_model()
     t_model, pa_model = sample(t_model, pa_model, fs)       # same time steps as the measurement
-    _, rr_model = systolic_blood_peaks(pa_model, fs)
+    _, rr_model, _ = systolic_blood_peaks(pa_model, fs)
     print(f"Heart rate from model: {(60 / rr_model).mean():.1f} bpm")
 
     # --- Compare the model with all subjects ---
