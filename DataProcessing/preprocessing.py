@@ -7,12 +7,15 @@ Each measurement file (*_Export.xls) contains these columns, sampled at 100 Hz i
     Time   : time [s]
     ECG I  : ECG lead I [V]
     ECG II : ECG lead II [V]
-    Sys BP : the continuous blood pressure curve from the Finapres [V] - From iWorks this is volts and the ADC conversion is 100 mmHg/V. 
+    Sys BP : the continuous blood pressure curve from the Finapres [V] - From iWorks this is volts and the ADC conversion is 100 mmHg/V.
                                                                          Confirmed by Noemi ;)
+    VM_start : (added by us) time [s] where the strain starts, only in the first
+               data row. Separated from the other columns with a TAB, not spaces.
 
 Functions in this file:
     load_data             - load one measurement file
     load_all_subjects     - load every measurement file in DataFolder
+    read_vm_start         - the time where the strain starts, from the VM_start column
     ecg_processing        - filter an ECG signal with a butterworth filter
     normal_beats          - which beat intervals are normal, and which span a Finapres calibration
     systolic_blood_peaks  - find the heartbeats (systolic peaks) in a blood pressure curve
@@ -81,7 +84,28 @@ def load_data(file_name, fs):
     # Row 0 -> 0 s, row 1 -> 0.01 s, row 100 -> 1 s (at fs = 100 Hz).
     # This replaces the original Time column, which starts at 0 for every recording
     df["Time"] = df.index / fs
-    return df # this is our matlab lookalike dataset for a single subject. 
+    return df # this is our matlab lookalike dataset for a single subject.
+
+
+def read_vm_start(df, default):
+    """
+        df : one measurement, from load_data \n
+        default : time [s] to use if the file has no VM_start yet \n
+
+        Returns the time [s] where the strain (Valsalva manoeuvre) starts.
+
+        It is written by hand in the VM_start column of the file, in the first
+        data row only (the other rows of that column are empty, NaN).
+        Files without the column, or with an empty value, give `default`, so the
+        code keeps working while not all files have it yet.
+    """
+    if "VM_start" not in df:
+        return default
+    # dropna() removes the empty rows, so only the written value is left
+    values = df["VM_start"].dropna()
+    if len(values) == 0:
+        return default
+    return float(values.iloc[0])
 
 
 def load_all_subjects(fs):
@@ -432,11 +456,10 @@ if __name__ == "__main__":
     import matplotlib.pyplot as plt
     from model_validation import valsalva_phases, VM_START
 
-    VM_START = 60
-    fs = 100                  # sampling frequency of the measurements [Hz]
+    fs = 100                 # sampling frequency of the measurements [Hz]
     adc_finapres = 100        # Finapres conversion: 1 V in the file = 100 mmHg
     V_mV_conversion = 1000    # 1 V = 1000 mV
-    fontsize = 15
+    fontsize = 12
 
     while True:
         # Let the user choose a measurement file. None means they typed q
@@ -491,7 +514,8 @@ if __name__ == "__main__":
 
         # --- Valsalva phases: one coloured band per phase in both plots ---
         # valsalva_phases gives (name, start [s], end [s]) for phase I, II, III, IV
-        phases = valsalva_phases(VM_START)
+        # The strain start of this subject, from its file (VM_START if it has none yet)
+        phases = valsalva_phases(read_vm_start(df, VM_START))
         for ax in (ax1, ax2):
             for i, (label, start, end) in enumerate(phases):
                 ax.axvspan(start, end, color=f"C{i + 2}", alpha=0.15, linewidth=0)

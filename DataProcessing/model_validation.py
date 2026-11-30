@@ -28,7 +28,7 @@ import pandas as pd
 from matplotlib import pyplot as plt
 
 from load_model import run_greene_model, sample
-from preprocessing import (DATA_DIR, load_data, systolic_blood_peaks, choose_subject,
+from preprocessing import (DATA_DIR, load_data, read_vm_start, systolic_blood_peaks, choose_subject,
                            mean_artial_pressure, pulse_pressure, normal_beats, beat_averge, BEAT_WINDOW)
 
 def distribution(curves, key="map_measurement", ylabel="MAP [mmHg]", ax=None):
@@ -38,9 +38,17 @@ def distribution(curves, key="map_measurement", ylabel="MAP [mmHg]", ax=None):
     """
     frames = []
     for name, c in curves.items():
-        signal = np.where(c["valid"], c[key], np.nan)   # remove calibration samples
-        frames.append(pd.DataFrame({"subject": name, "time": c["t"], "signal": signal}))
-    data = pd.concat(frames, ignore_index=True).dropna()
+        # The curves already skip the calibration beats and draw a straight line
+        # across them, so the calibrations don't need to be removed here. Removing
+        # them would make a subject drop out of the median for a few seconds,
+        # and the median jumps every time that happens.
+        # Only leave out the part before the first and after the last beat.
+        used = np.where(c["valid"])[0]
+        start, end = used[0], used[-1] + 1
+        frames.append(pd.DataFrame({"subject": name,
+                                    "time": c["t"][start:end],
+                                    "signal": c[key][start:end]}))
+    data = pd.concat(frames, ignore_index=True)
 
     p = so.Plot(data, x="time", y="signal")
     for tail in [16]:                               # ~±1 SD and ~±2 SD bands
@@ -223,7 +231,7 @@ def compare_all_subjects(pa_model, fs, adc_finapres):
         adc_finapres : Finapres conversion [mmHg/V] \n
 
         Compares the model with every measurement file in DataFolder:
-          1. cut the measurement and the model to the time both cover
+          1. shift the measurement so it starts at VM_START, like in the model, and cut both to the time both cover
           2. find the valid samples (no calibrations)
           3. compare the blood pressure curves with compare()
           4. compare the MAP curves with compare()
@@ -235,9 +243,11 @@ def compare_all_subjects(pa_model, fs, adc_finapres):
                 deviation over all subjects. \n
         curves : a dictionary with the curves of each subject, so they can be
                  plotted later without calculating them again, e.g.
-                 curves["subj 2.1"]["t"] is the time axis of subj 2.1.
+                 curves["subj 2.1"]["t"] is the time axis of subj 2.1 (model
+                 time: the strain starts at VM_START for every subject).
                  The keys inside are: t, bp, pa, map_measurement, map_model,
-                 hr_measurement, hr_model, pp_measurement, pp_model, valid
+                 hr_measurement, hr_model, pp_measurement, pp_model, valid,
+                 vm_start (the strain start in the original recording)
     """
     # The model is the same for every subject, so find its peaks only once
     model_peaks, _, _ = systolic_blood_peaks(pa_model, fs, check_calibration=False)
@@ -251,22 +261,37 @@ def compare_all_subjects(pa_model, fs, adc_finapres):
         name = file.stem.rsplit(".", 1)[0]
 
         # --- Load the measurement and find its peaks (once) ---
-        bp = load_data(file.name, fs)["Sys BP"].to_numpy() * adc_finapres   # [V] -> [mmHg]
+        df = load_data(file.name, fs)
+        bp = df["Sys BP"].to_numpy() * adc_finapres          # [V] -> [mmHg]
         bp_peaks, rr, _ = systolic_blood_peaks(bp, fs)
 
-        # --- Same time axis ---
-        # The model and the measurement usually have different lengths. Only
-        # the time that both cover can be compared, so cut both to the shorter one.
-        # These are copies (_cut), so the full model is still there for the next subject
-        n = min(len(bp), len(pa_model))
-        bp_cut = bp[:n]
-        pa_cut = pa_model[:n]
-        t = np.arange(n) / fs                                # time axis of the cut part [s]
+        # Where the strain starts in this recording [s]. VM_START if the file has none yet
+        vm_start = read_vm_start(df, VM_START)
 
-        # Keep only the peaks inside the cut part. Then t[...] can never point
-        # past the end of t
-        bp_peaks_cut = bp_peaks[bp_peaks < n]
-        model_peaks_cut = model_peaks[model_peaks < n]
+        # --- Same time axis, lined up at the strain ---
+        # The strain starts at VM_START in the model, but at vm_start in this
+        # recording. Shift the recording so both strains start at the same sample.
+        # shift > 0: the strain came later than in the model -> skip the first
+        #            `shift` samples of the recording
+        # shift < 0: the strain came earlier -> skip the first samples of the model
+        shift = int(round((vm_start - VM_START) * fs))
+        i0 = max(0, shift)           # first sample used of the recording
+        j0 = max(0, -shift)          # first sample used of the model
+
+        # Only the time that both cover can be compared, so cut both to the shorter one.
+        # These are copies (_cut), so the full model is still there for the next subject
+        n = min(len(bp) - i0, len(pa_model) - j0)
+        bp_cut = bp[i0:i0 + n]
+        pa_cut = pa_model[j0:j0 + n]
+
+        # Time axis of the model: the strain is at VM_START for every subject,
+        # so all subjects and the model can be plotted on the same axis
+        t = (np.arange(n) + j0) / fs
+
+        # Keep only the peaks inside the cut part, counted from its first sample.
+        # Then t[...] can never point past the end of t
+        bp_peaks_cut = bp_peaks[(bp_peaks >= i0) & (bp_peaks < i0 + n)] - i0
+        model_peaks_cut = model_peaks[(model_peaks >= j0) & (model_peaks < j0 + n)] - j0
 
         # --- Compare the blood pressure curves ---
         valid = valid_samples(bp_cut, bp_peaks_cut, fs)
@@ -311,6 +336,7 @@ def compare_all_subjects(pa_model, fs, adc_finapres):
             "pp_measurement": pulse_pressure_curve(bp_cut, bp_peaks_cut, t, fs, BEAT_WINDOW),
             "pp_model": pulse_pressure_curve(pa_cut, model_peaks_cut, t, fs, BEAT_WINDOW, check_calibration=False),
             "valid": valid,
+            "vm_start": vm_start,    # strain start in the original recording [s]
         }
 
     # Turn the list of dictionaries into a table: one row per subject, and the
