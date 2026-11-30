@@ -76,10 +76,24 @@ def plot_distributions(curves, figsize=(7, 10)):
     # recording. Take it from the longest recording, so it covers the whole time axis
     longest = max(curves.values(), key=lambda c: len(c["t"]))
 
+    # All curves are on the model time axis, so the strain starts at VM_START for every subject
+    phases = valsalva_phases(VM_START)
+
     fig, axes = plt.subplots(len(panels), 1, sharex=True, figsize=figsize)
     for ax, (key, model_key, ylabel) in zip(axes, panels):
         distribution(curves, key, ylabel, ax=ax)                         # bands + median
         ax.plot(longest["t"], longest[model_key], color="tab:red", lw=1.5, label="Model")
+
+        # One lightly coloured band per Valsalva phase, full height of the plot
+        # (the same colours as in plot_subject)
+        for i, (label, start, end) in enumerate(phases):
+            ax.axvspan(start, end, color=f"C{i + 2}", alpha=0.15, linewidth=0)
+
+    # Write I, II, III, IV centred in each band, near the top of the first plot.
+    # get_xaxis_transform(): x in seconds, y from 0 (bottom) to 1 (top)
+    for label, start, end in phases:
+        axes[0].text((start + end) / 2, 0.97, label, transform=axes[0].get_xaxis_transform(),
+                     ha="center", va="top", fontweight="bold")
 
     # Only the bottom plot needs the time label, because the x-axis is shared
     for ax in axes[:-1]:
@@ -224,6 +238,37 @@ def pulse_pressure_curve(signal, peaks, t, fs, window=1, check_calibration=True)
     return np.interp(t, t[beat_end], pp_beat)
 
 
+def phase_correlation(measured, model, valid, t, fs):
+    """
+        measured : MAP, HR or PP curve of the measurement, one value per sample \n
+        model : the same curve of the model, on the same time axis \n
+        valid : True/False array from valid_samples \n
+        t : the time axis of both (model time: the strain starts at VM_START) \n
+        fs : sampling frequency [Hz] \n
+
+        For each Valsalva phase (valsalva_phases): takes the first derivative
+        (the change per second) of both curves during that phase, and the
+        Pearson correlation between them (compare). So r shows if the model
+        rises and falls at the same moments as the measurement in that phase.
+
+        Returns a dictionary {"I": r, "II": r, "III": r, "IV": r}.
+        r is NaN if the phase is not (completely) inside the recording, or if
+        more than half of it is a Finapres calibration.
+    """
+    r = {}
+    for phase, start, end in valsalva_phases(VM_START):
+        # t starts at t[0], not at 0, so the sample of time T is (T - t[0]) * fs
+        a = int(round((start - t[0]) * fs))     # first sample of the phase
+        b = int(round((end - t[0]) * fs))       # first sample after the phase
+        if a < 0 or b > len(t) or valid[a:b].mean() < 0.5:
+            r[phase] = np.nan
+            continue
+        d_measured = np.gradient(measured[a:b], 1 / fs)    # [unit/s]
+        d_model = np.gradient(model[a:b], 1 / fs)
+        r[phase], _ = compare(d_measured, d_model, valid[a:b])
+    return r
+
+
 def compare_all_subjects(pa_model, fs, adc_finapres):
     """
         pa_model : sampled model pressure [mmHg] (numpy array) \n
@@ -241,6 +286,10 @@ def compare_all_subjects(pa_model, fs, adc_finapres):
                 columns: heart_rate, r, rmse, r_map, rmse_map, r_pp, rmse_pp, used_percent.
                 Use table.mean() and table.std() to get the mean and standard
                 deviation over all subjects. \n
+        phase_table : one row per subject, with the Pearson r between the
+                changes (first derivative) of measurement and model during
+                each Valsalva phase: r_dMAP_I ... r_dMAP_IV, r_dHR_I ...,
+                r_dPP_I ... (see phase_correlation) \n
         curves : a dictionary with the curves of each subject, so they can be
                  plotted later without calculating them again, e.g.
                  curves["subj 2.1"]["t"] is the time axis of subj 2.1 (model
@@ -253,6 +302,7 @@ def compare_all_subjects(pa_model, fs, adc_finapres):
     model_peaks, _, _ = systolic_blood_peaks(pa_model, fs, check_calibration=False)
 
     results = []    # one dictionary of numbers per subject, turned into a table at the end
+    phase_results = []    # the same, for the correlations per Valsalva phase
     curves = {}     # the curves of each subject, for plotting
 
     for file in sorted(DATA_DIR.glob("*_Export.xls")):
@@ -308,6 +358,19 @@ def compare_all_subjects(pa_model, fs, adc_finapres):
         pp_model = pulse_pressure_curve(pa_cut, model_peaks_cut, t, fs, check_calibration=False)
         r_pp, rmse_pp = compare(pp_measurement, pp_model, valid)
 
+        # --- Changes (first derivative) of MAP, HR and PP in each Valsalva phase ---
+        # One row of phase_table: r_dMAP_I, r_dMAP_II, ..., r_dPP_IV
+        # The curves are averaged over PHASE_WINDOW beats first: without it the
+        # derivative jumps from beat to beat, and with more beats (BEAT_WINDOW)
+        # the window is longer than phase I and III (3 s)
+        phase_row = {"subject": name}
+        for label, curve in [("MAP", map_curve), ("HR", heart_rate_curve), ("PP", pulse_pressure_curve)]:
+            measured = curve(bp_cut, bp_peaks_cut, t, fs, PHASE_WINDOW)
+            model = curve(pa_cut, model_peaks_cut, t, fs, PHASE_WINDOW, check_calibration=False)
+            for phase, r_phase in phase_correlation(measured, model, valid, t, fs).items():
+                phase_row[f"r_d{label}_{phase}"] = r_phase
+        phase_results.append(phase_row)
+
         # --- Save the numbers of this subject (one row of the table) ---
         results.append({
             "subject": name,
@@ -343,7 +406,11 @@ def compare_all_subjects(pa_model, fs, adc_finapres):
     # dictionary keys become the column names. set_index makes the subject name
     # the row label, so mean() and std() only use the number columns
     table = pd.DataFrame(results).set_index("subject")
-    return table, curves
+    phase_table = pd.DataFrame(phase_results).set_index("subject")
+    return table, phase_table, curves
+
+def changes(curves, key): 
+    np.gradient(curves)
 
 
 def per_subject(table):
@@ -368,7 +435,11 @@ def per_subject(table):
 VM_START = 60
 
 # Typical length of each phase [s] for a 15 s strain (I + II = the strain)
-PHASE_DURATIONS = {"I": 3, "II": 13, "III": 3, "IV": 10}
+PHASE_DURATIONS = {"I": 3, "II": 13, "III": 3, "IV": 30}
+
+# Number of beats MAP, HR and PP are averaged over before their derivative is
+# taken in phase_correlation (the plots use BEAT_WINDOW from preprocessing.py)
+PHASE_WINDOW = 3
 
 
 def valsalva_phases(start, durations=PHASE_DURATIONS):
@@ -495,7 +566,7 @@ if __name__ == "__main__":
     # --- Compare the model with all subjects ---
     # All calculations happen here, once. The menu below only shows the results
     print("Comparing the model with all subjects...")
-    table, curves = compare_all_subjects(pa_model, fs, adc_finapres)
+    table, phase_table, curves = compare_all_subjects(pa_model, fs, adc_finapres)
 
     # One row per subject, with 2 decimals
     print(table.round(2))
@@ -516,6 +587,13 @@ if __name__ == "__main__":
     # many measurements doesn't weigh more. std = how much the persons differ
     print("\nBetween subjects (mean and std of the per-subject means):")
     print(subject_mean.agg(["mean", "std"]).round(2))
+
+    # --- Changes (first derivative) per Valsalva phase ---
+    # Pearson r between the change per second of measurement and model, in each phase
+    print("\nCorrelation of the changes (first derivative) per Valsalva phase:")
+    print(phase_table.round(2).to_string())
+    print("\nOver all subjects:")
+    print(phase_table.agg(["mean", "std"]).round(2).to_string())
 
     plot_distributions(curves)
 

@@ -44,7 +44,7 @@ DATA_DIR = Path(__file__).resolve().parent / "DataFolder" # this is just a way f
 
 # Number of beats that heart rate and MAP are averaged over in the plots.
 # preprocessing.py and model_validation.py both use this, so change it only here
-BEAT_WINDOW = 6
+BEAT_WINDOW = 3
 
 
 def load_data(file_name, fs):
