@@ -22,7 +22,7 @@ Functions in this file:
 Run this file directly to compare the model with all subjects, and then choose
 a subject to plot.
 """
-
+import seaborn.objects as so
 import numpy as np
 import pandas as pd
 from matplotlib import pyplot as plt
@@ -30,6 +30,56 @@ from matplotlib import pyplot as plt
 from load_model import run_greene_model, sample
 from preprocessing import (DATA_DIR, load_data, systolic_blood_peaks, choose_subject,
                            mean_artial_pressure, pulse_pressure, normal_beats, beat_averge, BEAT_WINDOW)
+
+def distribution(curves, key="map_measurement", ylabel="MAP [mmHg]", ax=None):
+    """
+        Median and percentile bands of one curve over all subjects.
+        ax : the matplotlib axes to draw on. None = open its own figure
+    """
+    frames = []
+    for name, c in curves.items():
+        signal = np.where(c["valid"], c[key], np.nan)   # remove calibration samples
+        frames.append(pd.DataFrame({"subject": name, "time": c["t"], "signal": signal}))
+    data = pd.concat(frames, ignore_index=True).dropna()
+
+    p = so.Plot(data, x="time", y="signal")
+    for tail in [16]:                               # ~±1 SD and ~±2 SD bands
+        p = p.add(so.Band(), so.Perc([tail, 100 - tail]))
+    p = p.add(so.Line(), so.Agg("median"))
+    p = p.label(x="Time [s]", y=ylabel)
+    if ax is None:
+        p.show()
+    else:
+        p.on(ax).plot()     # draw on the given axes; plt.show() is called by the caller
+
+
+def plot_distributions(curves, figsize=(7, 10)):
+    """
+        Shows the distribution of MAP, heart rate and pulse pressure over all
+        subjects in one figure, one curve per row, with the same time axis,
+        and the model on top of it.
+    """
+    # (measurement key, model key, y-axis label) for each row
+    panels = [("map_measurement", "map_model", "MAP [mmHg]"),
+              ("hr_measurement", "hr_model", "HR [bpm]"),
+              ("pp_measurement", "pp_model", "PP [mmHg]")]
+
+    # The model is the same for every subject, only cut to the length of each
+    # recording. Take it from the longest recording, so it covers the whole time axis
+    longest = max(curves.values(), key=lambda c: len(c["t"]))
+
+    fig, axes = plt.subplots(len(panels), 1, sharex=True, figsize=figsize)
+    for ax, (key, model_key, ylabel) in zip(axes, panels):
+        distribution(curves, key, ylabel, ax=ax)                         # bands + median
+        ax.plot(longest["t"], longest[model_key], color="tab:red", lw=1.5, label="Model")
+
+    # Only the bottom plot needs the time label, because the x-axis is shared
+    for ax in axes[:-1]:
+        ax.set_xlabel("")
+
+    axes[0].legend(loc="upper right")
+    fig.tight_layout()
+    plt.show()
 
 
 def valid_samples(signal, bp_peaks, fs):
@@ -47,7 +97,8 @@ def valid_samples(signal, bp_peaks, fs):
           - every beat interval that spans a Finapres calibration. During a
             calibration the curve goes flat for a few seconds.
             The rule for this is in normal_beats (preprocessing.py): the pressure
-            stays within 2 mmHg for 0.5 s somewhere inside the interval.
+            stays within 2 mmHg for 0.4 s, or the curve is a straight line for
+            0.45 s, somewhere inside the interval.
             (The old rule, "longer than 1.5x the beats around it", also flagged
             the quick drop in heart rate in phase IV of the Valsalva manoeuvre.)
             Change the rule in normal_beats, and it changes everywhere.
@@ -95,13 +146,14 @@ def compare(measured, model, valid):
     return r, rmse
 
 
-def map_curve(signal, peaks, t, fs, window=1):
+def map_curve(signal, peaks, t, fs, window=1, check_calibration=True):
     """
         signal : blood pressure (numpy array) \n
         peaks : sample numbers of the systolic peaks (numpy array) \n
         t : time axis of the signal [s] (numpy array) \n
         fs : sampling frequency [Hz] \n
         window : number of beats to average over (beat_averge), 1 = no averaging \n
+        check_calibration : False for the model (see normal_beats in preprocessing.py) \n
 
         Calculates the MAP of each beat (mean_artial_pressure) and turns it into
         a curve with one value per sample.
@@ -116,20 +168,21 @@ def map_curve(signal, peaks, t, fs, window=1):
         Returns the MAP curve [mmHg], with the same length as t.
     """
     # One MAP value per beat, and the sample where each beat ends
-    map_beat, beat_end = mean_artial_pressure(signal, peaks, fs)
+    map_beat, beat_end = mean_artial_pressure(signal, peaks, fs, check_calibration)
     map_beat = beat_averge(window, map_beat)       # average over `window` beats
 
     # t[beat_end] is the time of each MAP value
     return np.interp(t, t[beat_end], map_beat)
 
 
-def heart_rate_curve(signal, peaks, t, fs, window=1):
+def heart_rate_curve(signal, peaks, t, fs, window=1, check_calibration=True):
     """
         signal : blood pressure (numpy array) \n
         peaks : sample numbers of the systolic peaks (numpy array) \n
         t : time axis of the signal [s] (numpy array) \n
         fs : sampling frequency [Hz] \n
         window : number of beats to average over (beat_averge), 1 = no averaging \n
+        check_calibration : False for the model (see normal_beats in preprocessing.py) \n
 
         The heart rate of each beat (60 / time between two peaks), turned into a
         curve with one value per sample, the same way as map_curve.
@@ -137,27 +190,28 @@ def heart_rate_curve(signal, peaks, t, fs, window=1):
 
         Returns the heart rate curve [bpm], with the same length as t.
     """
-    normal = normal_beats(signal, peaks, fs)
+    normal = normal_beats(signal, peaks, fs, check_calibration)
     rr = np.diff(peaks)[normal] / fs              # time per beat [s]
     beat_end = peaks[1:][normal]                  # each beat ends at the next peak
     hr = beat_averge(window, 60 / rr)             # average over `window` beats
     return np.interp(t, t[beat_end], hr)
 
 
-def pulse_pressure_curve(signal, peaks, t, fs, window=1):
+def pulse_pressure_curve(signal, peaks, t, fs, window=1, check_calibration=True):
     """
         signal : blood pressure (numpy array) \n
         peaks : sample numbers of the systolic peaks (numpy array) \n
         t : time axis of the signal [s] (numpy array) \n
         fs : sampling frequency [Hz] \n
         window : number of beats to average over (beat_averge), 1 = no averaging \n
+        check_calibration : False for the model (see normal_beats in preprocessing.py) \n
 
         The pulse pressure of each beat (pulse_pressure in preprocessing.py),
         turned into a curve with one value per sample, the same way as map_curve.
 
         Returns the pulse pressure curve [mmHg], with the same length as t.
     """
-    pp_beat, beat_end = pulse_pressure(signal, peaks, fs)
+    pp_beat, beat_end = pulse_pressure(signal, peaks, fs, check_calibration)
     pp_beat = beat_averge(window, pp_beat)         # average over `window` beats
     return np.interp(t, t[beat_end], pp_beat)
 
@@ -186,7 +240,7 @@ def compare_all_subjects(pa_model, fs, adc_finapres):
                  hr_measurement, hr_model, pp_measurement, pp_model, valid
     """
     # The model is the same for every subject, so find its peaks only once
-    model_peaks, _, _ = systolic_blood_peaks(pa_model, fs)
+    model_peaks, _, _ = systolic_blood_peaks(pa_model, fs, check_calibration=False)
 
     results = []    # one dictionary of numbers per subject, turned into a table at the end
     curves = {}     # the curves of each subject, for plotting
@@ -221,12 +275,12 @@ def compare_all_subjects(pa_model, fs, adc_finapres):
         # --- Compare MAP ---
         # Same function and the same valid samples as for the blood pressure curves
         map_measurement = map_curve(bp_cut, bp_peaks_cut, t, fs)
-        map_model = map_curve(pa_cut, model_peaks_cut, t, fs)
+        map_model = map_curve(pa_cut, model_peaks_cut, t, fs, check_calibration=False)
         r_map, rmse_map = compare(map_measurement, map_model, valid)
 
         # --- Compare pulse pressure ---
         pp_measurement = pulse_pressure_curve(bp_cut, bp_peaks_cut, t, fs)
-        pp_model = pulse_pressure_curve(pa_cut, model_peaks_cut, t, fs)
+        pp_model = pulse_pressure_curve(pa_cut, model_peaks_cut, t, fs, check_calibration=False)
         r_pp, rmse_pp = compare(pp_measurement, pp_model, valid)
 
         # --- Save the numbers of this subject (one row of the table) ---
@@ -251,11 +305,11 @@ def compare_all_subjects(pa_model, fs, adc_finapres):
             # The plotted MAP and HR are averaged over BEAT_WINDOW beats, the same
             # as in preprocessing.py. The comparison above uses the un-averaged MAP
             "map_measurement": map_curve(bp_cut, bp_peaks_cut, t, fs, BEAT_WINDOW),
-            "map_model": map_curve(pa_cut, model_peaks_cut, t, fs, BEAT_WINDOW),
+            "map_model": map_curve(pa_cut, model_peaks_cut, t, fs, BEAT_WINDOW, check_calibration=False),
             "hr_measurement": heart_rate_curve(bp_cut, bp_peaks_cut, t, fs, BEAT_WINDOW),
-            "hr_model": heart_rate_curve(pa_cut, model_peaks_cut, t, fs, BEAT_WINDOW),
+            "hr_model": heart_rate_curve(pa_cut, model_peaks_cut, t, fs, BEAT_WINDOW, check_calibration=False),
             "pp_measurement": pulse_pressure_curve(bp_cut, bp_peaks_cut, t, fs, BEAT_WINDOW),
-            "pp_model": pulse_pressure_curve(pa_cut, model_peaks_cut, t, fs, BEAT_WINDOW),
+            "pp_model": pulse_pressure_curve(pa_cut, model_peaks_cut, t, fs, BEAT_WINDOW, check_calibration=False),
             "valid": valid,
         }
 
@@ -330,7 +384,7 @@ def plot_subject(name, c, vm_start=VM_START, fontsize=15, figsize=(7, 13)):
     linewidth = 0.5
     linewidth_bottom = 2
     ax1.set_xlim((50, 100))
-    phases = valsalva_phases(vm_start)
+    phases = valsalva_phases(vm_start) 
 
     ax1.plot(c["t"], c["bp"], linewidth=linewidth, label="Measurement")
     ax1.plot(c["t"], c["pa"], linewidth=linewidth, label="Model")
@@ -409,7 +463,7 @@ if __name__ == "__main__":
     print("Running the model...")
     t_model, pa_model = run_greene_model()
     t_model, pa_model = sample(t_model, pa_model, fs)       # same time steps as the measurement
-    _, rr_model, _ = systolic_blood_peaks(pa_model, fs)
+    _, rr_model, _ = systolic_blood_peaks(pa_model, fs, check_calibration=False)
     print(f"Heart rate from model: {(60 / rr_model).mean():.1f} bpm")
 
     # --- Compare the model with all subjects ---
@@ -436,6 +490,8 @@ if __name__ == "__main__":
     # many measurements doesn't weigh more. std = how much the persons differ
     print("\nBetween subjects (mean and std of the per-subject means):")
     print(subject_mean.agg(["mean", "std"]).round(2))
+
+    plot_distributions(curves)
 
     while True:
         # Let the user choose a measurement file. None means they typed q

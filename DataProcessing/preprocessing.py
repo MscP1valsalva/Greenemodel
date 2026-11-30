@@ -138,56 +138,85 @@ def ecg_processing(signal, fs):
     return filtered_signal
 
 
-def normal_beats(signal, peaks, fs):
+def normal_beats(signal, peaks, fs, check_calibration=True):
     """
         signal : blood pressure signal (numpy array) \n
         peaks : sample numbers of the systolic peaks (numpy array) \n
         fs : sampling frequency of the recording [Hz] (float) \n
+        check_calibration : True for a Finapres measurement. False for the model:
+                            it has no calibrations, and its curve has no noise, so
+                            the straight-line rule below would flag almost every
+                            model beat. With False every interval counts as normal \n
 
         Finds out which beat intervals are normal heartbeats and which ones span
         a Finapres calibration.
 
-        During a calibration the Finapres holds the curve flat for a few seconds.
-        A beating heart never does that, so the rule is:
-        an interval spans a calibration if the pressure stays within 2 mmHg for
-        0.5 s somewhere inside it.
+        During a calibration the Finapres holds the curve flat for a few seconds,
+        often in a few steps. A beating heart never does that, so an interval
+        spans a calibration if somewhere inside it:
+          1. the pressure stays within 2 mmHg for 0.4 s (flat), or
+          2. the curve is a straight line for 0.45 s (flat or a ramp, e.g. the
+             drawn-in lines in subj 3.3 around 71-73 s). A heartbeat always bends.
+
+        Why 0.4 s and not 0.5 s: between two calibration steps the curve jumps,
+        and systolic_blood_peaks sometimes counts that jump as a beat. That cuts
+        the calibration into pieces that are only 0.4-0.5 s flat.
+        Tested on all recordings: 0.3 s / 1.5 mmHg already flags real beats with
+        a slow diastole (subj 1.2-1.4), and the most straight real beat is
+        0.41 s (subj 1.4 at 115 s), so the margins are small.
 
         (The old rule, "longer than 1.5x the beats around it", also flagged the
         quick drop in heart rate in phase IV of the Valsalva manoeuvre.)
 
-        This rule is used by systolic_blood_peaks, mean_artial_pressure and
-        valid_samples (in model_validation.py), so change 0.5 and 2 only here.
+        This rule is used by systolic_blood_peaks, mean_artial_pressure,
+        pulse_pressure and valid_samples / heart_rate_curve (in
+        model_validation.py), so change the numbers only here.
 
         Returns a True/False array with one value per interval (one shorter
         than peaks): True = normal beat, False = spans a calibration.
     """
-    flat_time = 0.5     # [s]
-    flat_range = 2.0    # [mmHg]
+    if not check_calibration:
+        return np.ones(max(len(peaks) - 1, 0), dtype=bool)   # every interval is a normal beat
+
+    flat_time = 0.4        # [s]
+    flat_range = 2.0       # [mmHg]
+    straight_time = 0.45   # [s]    a straight line this long is no heartbeat
+    straight_tol = 0.3     # [mmHg] how much the curve may bend per sample and still count as straight
+
+    def windows_inside(found, length):
+        # found[k] = True if the window of `length` samples ending at k is suspicious.
+        # count[k] = number of suspicious windows ending before sample k, so the
+        # number inside an interval a..b is count[b] - count[a + length]
+        # (windows that lie completely inside it)
+        count = np.concatenate([[0], np.cumsum(found)])
+        normal = []
+        for a, b in zip(peaks[:-1], peaks[1:]):
+            if b > a + length:
+                normal.append(count[b] - count[a + length] == 0)
+            else:
+                normal.append(True)       # too short to hold a whole window
+        return np.array(normal, dtype=bool)
+
+    # Rule 1, flat: highest minus lowest value of the last n samples < flat_range
     n = int(flat_time * fs)
-
-    # For every sample: highest minus lowest value of the last n samples
     s = pd.Series(signal)
-    window_range = (s.rolling(n).max() - s.rolling(n).min()).to_numpy()
-    flat = window_range < flat_range          # True where the last 0.5 s were flat
+    flat = ((s.rolling(n).max() - s.rolling(n).min()) < flat_range).to_numpy()
 
-    # flat_count[k] = number of flat windows ending before sample k.
-    # The number of flat windows inside an interval a..b is then
-    # flat_count[b] - flat_count[a + n] (windows that lie completely inside it)
-    flat_count = np.concatenate([[0], np.cumsum(flat)])
+    # Rule 2, straight line: np.diff(signal, 2) is ~0 on a straight line.
+    # True where the last m samples were all straight
+    m = int(straight_time * fs)
+    bend = np.abs(np.diff(signal, 2))
+    straight_sample = np.concatenate([[False], bend < straight_tol, [False]])
+    straight = (pd.Series(straight_sample).rolling(m).min() == 1).to_numpy()
 
-    normal = []
-    for a, b in zip(peaks[:-1], peaks[1:]):
-        if b > a + n:
-            normal.append(flat_count[b] - flat_count[a + n] == 0)
-        else:
-            normal.append(True)               # shorter than 0.5 s: can't be flat
-    return np.array(normal, dtype=bool)
+    return windows_inside(flat, n) & windows_inside(straight, m)
 
 
-def systolic_blood_peaks(signal, fs):
+def systolic_blood_peaks(signal, fs, check_calibration=True):
     """
         signal : blood pressure signal (numpy array) \n
         fs : sampling frequency of the recording [Hz] (float) \n
+        check_calibration : False for the model (see normal_beats) \n
 
         Finds the systolic peaks (the top of each heartbeat) in a blood pressure curve.
 
@@ -233,16 +262,17 @@ def systolic_blood_peaks(signal, fs):
     # peaks. Dividing by fs turns it into seconds.
     # [normal_beats(...)] then drops the intervals that span a Finapres
     # calibration (see normal_beats), because they are not one real heartbeat
-    rr = (np.diff(peaks) / fs)[normal_beats(signal, peaks, fs)]
+    rr = (np.diff(peaks) / fs)[normal_beats(signal, peaks, fs, check_calibration)]
 
     return peaks, rr, local_pulse
 
 
-def mean_artial_pressure(signal, peaks, fs):
+def mean_artial_pressure(signal, peaks, fs, check_calibration=True):
     """
         signal : blood pressure signal (numpy array) \n
         peaks : sample numbers of the systolic peaks, from systolic_blood_peaks \n
         fs : sampling frequency of the recording [Hz] (float) \n
+        check_calibration : False for the model (see normal_beats) \n
 
         Calculates the mean arterial pressure (MAP) of each heartbeat: the
         average of all the samples between one systolic peak and the next.
@@ -266,7 +296,7 @@ def mean_artial_pressure(signal, peaks, fs):
     # "beat" across it is much too long and its average would be meaningless.
     # normal_beat is a True/False array (see normal_beats):
     # True = normal beat, False = spans a calibration
-    normal_beat = normal_beats(signal, peaks, fs)
+    normal_beat = normal_beats(signal, peaks, fs, check_calibration)
 
     # --- Step 2: start and end sample of every normal beat ---
     # peaks[:-1] is every peak except the last  -> the start of each beat
@@ -288,11 +318,12 @@ def mean_artial_pressure(signal, peaks, fs):
     return np.array(map_beat), beat_end
 
 
-def pulse_pressure(signal, peaks, fs):
+def pulse_pressure(signal, peaks, fs, check_calibration=True):
     """
         signal : blood pressure signal (numpy array) \n
         peaks : sample numbers of the systolic peaks, from systolic_blood_peaks \n
         fs : sampling frequency of the recording [Hz] (float) \n
+        check_calibration : False for the model (see normal_beats) \n
 
         Calculates the pulse pressure of each heartbeat: the systolic peak minus
         the lowest pressure before the next peak (the diastolic pressure of that
@@ -307,7 +338,7 @@ def pulse_pressure(signal, peaks, fs):
         the same as in mean_artial_pressure, so value k of both belongs to the
         same beat.
     """
-    normal_beat = normal_beats(signal, peaks, fs)
+    normal_beat = normal_beats(signal, peaks, fs, check_calibration)
     beat_start = peaks[:-1][normal_beat]
     beat_end = peaks[1:][normal_beat]
 
