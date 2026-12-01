@@ -89,7 +89,7 @@ import  sys
 k_VM = 0.35  # fraction of the venous drive left during the strain. VALSALVA FIX: was 0.1; 0.35 gives a ~40 % SV drop (84 -> 50 ml)
 R_ven        = 125.0  # venous resistance that is used to convert the flow into a vena cava-like pressure [mmHg*s/l]
 A_reb   = 1.0   # REBOUND: extra venous drive right after release, as a fraction of PAS_R (1.0 = doubled). ASSUMED, tuned for a 20-30 mmHg overshoot
-tau_reb = 5.0   # REBOUND: how fast the extra drive fades, s. ASSUMED
+tau_reb = 3.0   # REBOUND: how fast the extra drive fades, s. ASSUMED
 x4_mean_prev = 0.05   # starting value for the mean flow through L during the previous beat [l/s]
 
 def PAS_R(x4):
@@ -126,11 +126,10 @@ def PAS_total(t_global, x4):
         pressure rises directly with ITP.
 
     """
-    k = np.where(ITP(t_global) > 0, k_VM, 1.0)
-    dt_rel = np.asarray(t_global) - end_time_VM                                        # REBOUND: time since the release [s] (negative before it)
-    k = k + np.where(dt_rel > 0, A_reb*np.exp(-np.maximum(dt_rel, 0)/tau_reb), 0.0)     # REBOUND: extra venous drive after release, fades with tau_reb
-    l=ITP(t_global)
-    return PAS_L + k*PAS_R(x4) + l   # VENOUS FIX: k on PAS_R (the venous drive), PAS_L is the base. + ITP because the atrium is in the chest
+    venous_compression = np.where(ITP(t_global) > 0, k_VM, 1.0)
+    dt_strain_release = np.asarray(t_global) - end_time_VM     # REBOUND: time since the release [s] (negative before it)
+    rebound = venous_compression + np.where(dt_strain_release > 0, A_reb*np.exp(-np.maximum(dt_strain_release, 0)/tau_reb), 0.0)     # REBOUND: extra venous drive after release, fades with tau_reb
+    return PAS_L + rebound * PAS_R(x4) + ITP(t_global)         # VENOUS FIX: k on PAS_R (the venous drive), PAS_L is the base. + ITP because the atrium is in the chest
 
 def last_x4():
     """
@@ -159,7 +158,11 @@ def ITP(t_global):
             ITP(60) -> 40    (during the strain, 58.4-73.4 s)
     """
     u = np.where((t_global>=start_time_VM)&(t_global<=end_time_VM),40,0)
-    return u
+
+    breathing_frequency = 14/60     # Normal breathing frequency is 14 breaths per minute -> here calculated to seconds (Hz)
+    breathing_ITP_offset = -5     # Offset of -5, because this is the mean ITP during breathing (between -4mmHg (exsp.) and -6mmHg (insp.))
+    breathing_cos =  np.where((t_global>=start_time_VM)&(t_global<=end_time_VM),0,breathing_ITP_offset + np.cos(2*np.pi * breathing_frequency * t_global))       # Cosinus wave, that represents normal breathing. 0 during VM
+    return u + breathing_cos
 
 def Pv(t_global,Vv):
     """
@@ -233,7 +236,7 @@ def E_H(Ved, t): #TODO move all variables/constants to the top, then functions t
     # (A, B, C) triple at a time.
     s = 0.0
     for A, B, C in [(A1(Ved),B1(Ved),C1(Ved)), (A2(Ved),B2(Ved),C2(Ved)), (A3(Ved),B3(Ved),C3(Ved))]:
-        s += afs*scale_A*A * np.exp(-((scale_B*B)**2) * (t*bfs - scale_C*C)**2)
+        s += scale_A*A * np.exp(-((scale_B*B)**2) * (t - scale_C*C)**2)
     return np.maximum(s + D, 0.0)   # VALSALVA FIX: elastance cannot be negative (with D = -150 the baseline was -4 mmHg/l)
 
 
@@ -447,8 +450,8 @@ def store(sol, phase, cycle_offset):
 # Heart parameters ([G] eqn 31) and the Valsalva manoeuvre
 # ======================================================================
 Rm  = 12    # mitral valve resistance, mmHg*s/l (altered from 0.33 to 12 to match the correct physiological range)
-PAS_L=2   # VALSALVA FIX: was 5. 8 mmHg is a normal left-atrial pressure and gives EDV ~130 ml
-start_time_VM = 40
+PAS_L=8   # VALSALVA FIX: was 5. 8 mmHg is a normal left-atrial pressure and gives EDV ~130 ml
+start_time_VM = 40.0
 end_time_VM = start_time_VM + 15
 Ra = 0.6*20
 Fix_factor_passive = 0.0045
@@ -469,11 +472,9 @@ h0, h1, h2 = 0.234, 147.0, 106000.0
 # Active elastance ([G] eqns 17, 20-29) - the ventricle during systole
 # ======================================================================
 D = -150
-scale_A = 12    # VALSALVA FIX: was 6.5. Stronger contraction, SV 30 -> 84 ml
+scale_A = 12*1.080    # VALSALVA FIX: was 6.5. Stronger contraction, SV 30 -> 84 ml. A_scale is multiplied by afs to combine the two constant scaling parameters 
 scale_B = 0.17  # SHAPE FIX: was 0.2 (0.4 originally). Slightly wider elastance curve; a wider one (0.12) made the valves fail during the strain
 scale_C = 4.7   # SHAPE FIX: was 5.5. Elastance peak earlier, so isovolumic contraction is ~0.12 s instead of ~0.19 s
-afs = 1.080   # NEUROCONTROL: constant amplitude factor of E_H (was the  afs(fs); value at P = 92 mmHg)
-bfs = 1.018   # NEUROCONTROL: constant time factor of E_H (was the Ursino bfs(fs); value at P = 92 mmHg)
 
 # ======================================================================
 # The events for the sovle IVP of the four phases ([G] eqns 3-14)
