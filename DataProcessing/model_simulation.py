@@ -86,9 +86,7 @@ import scipy
 import matplotlib.pyplot as plt
 import  sys
 
-k_VM = 0.35  # fraction of the venous drive left during the strain. VALSALVA FIX: was 0.1; 0.35 gives a ~40 % SV drop (84 -> 50 ml)
-R_ven        = 125.0  # venous resistance that is used to convert the flow into a vena cava-like pressure [mmHg*s/l]
-x4_mean_prev = 0.05   # starting value for the mean flow through L during the previous beat [l/s]
+
 
 def PAS_R(x4):
     """
@@ -125,8 +123,9 @@ def PAS_total(t_global, x4):
 
     """
     k = np.where(ITP(t_global) > 0, k_VM, 1.0)
-    l=ITP(t_global)
-    return PAS_L + k*PAS_R(x4) + l   # VENOUS FIX: k on PAS_R (the venous drive), PAS_L is the base. + ITP because the atrium is in the chest
+    dt_rel = np.asarray(t_global) - end_time_VM                                        # REBOUND: time since the release [s] (negative before it)
+    k = k + np.where(dt_rel > 0, A_reb*np.exp(-np.maximum(dt_rel, 0)/tau_reb), 0.0)     # REBOUND: extra venous drive after release, fades with tau_reb
+    return PAS_L + k*PAS_R(x4)   # ITP: no +ITP here, the atrium and the ventricle stand on the same ITP, so it cancels in PAS - Pv
 
 def last_x4():
     """
@@ -155,7 +154,11 @@ def ITP(t_global):
             ITP(60) -> 40    (during the strain, 58.4-73.4 s)
     """
     u = np.where((t_global>=start_time_VM)&(t_global<=end_time_VM),40,0)
-    return u
+
+    breathing_frequency = 14/60     # Normal breathing frequency is 14 breaths per minute -> here calculated to seconds (Hz)
+    breathing_ITP_offset = -5     # Offset of -5, because this is the mean ITP during breathing (between -4mmHg (exsp.) and -6mmHg (insp.))
+    breathing_cos =  np.where((t_global>=start_time_VM)&(t_global<=end_time_VM),0,breathing_ITP_offset + np.cos(2*np.pi * breathing_frequency * t_global))       # Cosinus wave, that represents normal breathing. 0 during VM
+    return u + breathing_cos
 
 def Pv(t_global,Vv):
     """
@@ -176,22 +179,22 @@ def Pv(t_global,Vv):
             Pv(0, 0.12)  -> 6.95 mmHg
             Pv(45, 0.10) -> 44.84 mmHg  (during the strain, ITP = 40)
     """
-    return (h2*Vv**2 + h1*Vv + h0) * Fix_factor_passive + ITP(t_global) # VALSALVA FIX: + ITP, the ventricle is in the chest #TODO figuring out how to use fixfactor on PV part (fixed)
+    return (h2*Vv**2 + h1*Vv + h0) * Fix_factor_passive   # ITP: transmural pressure, ITP is added in store()
 
 # ======================================================================
 # Active elastance ([G] eqns 17, 20-29) - the ventricle during systole
 # ======================================================================
 
-def A1(Ved): #TODO make the boundary based on humans. Maybe a variable that can be changed
+def A1(Ved):
     """ [G] eqn 20. Example: A1(0.14) -> 10.59 """
-    if Ved <= 0.1: # changed from 0.055 to 0.1 cite svendens, lisbeth
+    if Ved <= 0.11587: #TODO 
         return 2.1e-3*Ved**2 - 0.2338*Ved + 10.6
     else:
         return -1.0133e-3*Ved**2 - 0.0626*Ved + 10.6
 def A2(Ved): return 150.0                                   # [G] eqn 21
 def A3(Ved):
     """ [G] eqn 22. Example: A3(0.14) -> 10.17 """
-    if Ved <= 0.1: # changed from 0.055 to 0.1 cite svendens, lisbeth
+    if Ved <= 0.11587: #TODO
         return 2.8e-3*Ved**2 - 0.3*Ved + 10.2
     else:
         return 6.476e-4*Ved**2 - 0.1816*Ved + 10.2
@@ -202,7 +205,7 @@ def C1(Ved): return 9.7e-6*Ved**2 - 2.8e-4*Ved + 0.12       # [G] eqn 26
 def C2(Ved): return 0.06                                    # [G] eqn 27
 def C3(Ved): return -40.2e-6*Ved**2 + 4.78e-3*Ved + 0.06    # [G] eqn 28
 
-def E_H(Ved, t): #TODO move all variables/constants to the top, then functions then main (fixed)
+def E_H(Ved, t): 
     """
         Ved : end-diastolic volume of this beat [l] \n
         t : time since the start of this beat's contraction [s] (local time,
@@ -223,13 +226,13 @@ def E_H(Ved, t): #TODO move all variables/constants to the top, then functions t
             -> the peak of about 2250 mmHg/l (2.25 mmHg/ml) is at t = 0.32 s
     """
     # NEUROCONTROL: afs and bfs are now constants (see the parameters), the
-   
+
 
     # Add up the three Gaussians of [G] eqn 17. The for loop takes one
     # (A, B, C) triple at a time.
     s = 0.0
     for A, B, C in [(A1(Ved),B1(Ved),C1(Ved)), (A2(Ved),B2(Ved),C2(Ved)), (A3(Ved),B3(Ved),C3(Ved))]:
-        s += afs*scale_A*A * np.exp(-((scale_B*B)**2) * (t*bfs - scale_C*C)**2)
+        s += scale_A*A * np.exp(-((scale_B*B)**2) * (t - scale_C*C)**2)
     return np.maximum(s + D, 0.0)   # VALSALVA FIX: elastance cannot be negative (with D = -150 the baseline was -4 mmHg/l)
 
 
@@ -250,14 +253,15 @@ def filling_rhs(t, x, Ved,cycle_offset):
         dx4 : [G] eqn 6 - the flow through L: L*dx4/dt = (pressure before L) - (pressure after Rb)
     """
     x1, x2, x3, x4 = x   # x1=P_CR, x2=Vv, x3=P_CL, x4=flow through L
-    x3 = x3 + ITP(t+cycle_offset)   # VALSALVA FIX: CL is in the chest anatomically (must discuss with group), so the pressure at its node is x3 (transmural) + ITP. Must be on in EVERY phase, also filling
     dx1 = (-x1 + RR * x4) / (CR * (R2 + RR))
     PAS_t = float(PAS_total(t+cycle_offset, x4_beat))   # VALSALVA FIX: PAS follows the ITP during the beat, not only at its start
     dx2 = max(PAS_t - Pv(t+cycle_offset, x2), 0) / Rm      # VALSALVA FIX: max(...,0) = mitral valve, no backflow into the atrium
-    dx3 = (-x3 - RL * x4) / (CL * (R1 + RL))
-    dx4 = (-x4 / L) * (Rb + R1*RL/(R1+RL) + R2*RR/(R2+RR)) \
-          + RL * x3 / (L * (R1 + RL)) \
-          - RR * x1 / (L * (R2 + RR)) + (ITP(t+cycle_offset)/L)
+    itp = ITP(t+cycle_offset)
+    dx3 = -((R_cor + R_car)*x3 + R_cor*itp + R_cor*R_car*x4) / (CL * S_L)   # ITP: C_L branch and R_cor on ITP, R_car on 0
+    dx4 = (-x4 / L) * (Rb + R1*R_cor*R_car/S_L + R2*RR/(R2+RR)) \
+          + R_cor*R_car * x3 / (L * S_L) \
+          - RR * x1 / (L * (R2 + RR)) \
+          + R_car*(R_cor + R1) * itp / (L * S_L)   # ITP: extra push through L
     return [dx1, dx2, dx3, dx4]
 
 def ejection(t, x, Ved, cycle_offset):
@@ -284,11 +288,14 @@ def ejection(t, x, Ved, cycle_offset):
         confirms the plus sign. The same derivation gives eqns 13 and 14 exactly.
     """
     x1, x2, x3, x4 = x   # x1=P_CR, x2=Vv, x3=P_CL, x4=flow through L
-    x3 = x3 + ITP(t+cycle_offset)   # VALSALVA FIX: CL is in the chest, so the pressure at its node is x3 (transmural) + ITP
     dx1 = (-x1 + RR * x4) / (CR * (R2 + RR))
-    dx2 = (-(R1+RL)*((E_H(Ved,t)*x2)+ITP(t+cycle_offset))+RL*x3-R1*RL*x4) / RT # +RL*x3 is correct, see the docstring
-    dx3 = (RL * (E_H(Ved,t)*x2+ITP(t+cycle_offset))-(RL+Ra)*x3-RL*Ra*x4) / (CL * RT)
-    dx4 = (-RR* x1 / (L*(R2+RR))) + (R1*RL*((E_H(Ved,t)*x2)+ITP(t+cycle_offset))+RL*Ra*x3-(R1*RL*Ra+RG*RT)*x4) / (L*RT) + (ITP(t+cycle_offset)/L)
+    itp = ITP(t+cycle_offset)
+    EV = E_H(Ved,t)*x2                                                                  # transmural ventricle pressure
+    dx2 = -(S_L*EV - R_cor*R_car*x3 + R1*R_cor*itp + R1*R_cor*R_car*x4) / S_T          # ITP: [G] eqn 12 with R_cor, R_car
+    dx3 = (R_cor*R_car*EV - (R_cor*R_car + Ra*(R_cor + R_car))*x3 - Ra*R_cor*itp - Ra*R_cor*R_car*x4) / (CL * S_T)   # [G] eqn 13
+    dx4 = (-RR* x1 / (L*(R2+RR))) \
+          + (R1*R_cor*R_car*EV + Ra*R_cor*R_car*x3 - (Ra*R1*R_cor*R_car + RG*S_T)*x4) / (L*S_T) \
+          + (R1*R_cor*R_car + Ra*R_cor*R_car + Ra*R1*R_car) * itp / (L*S_T)          # ITP: extra push through L, [G] eqn 14
     return [dx1, dx2, dx3, dx4]
 
 def isovolumic(t, x, Ved, cycle_offset):
@@ -303,13 +310,14 @@ def isovolumic(t, x, Ved, cycle_offset):
         time, but that is calculated outside (in the events and in store).
     """
     x1, x2, x3, x4 = x   # x1=P_CR, x2=Vv, x3=P_CL, x4=flow through L
-    x3 = x3 + ITP(t+cycle_offset)   # VALSALVA FIX: CL is in the chest, so the pressure at its node is x3 (transmural) + ITP
     dx1 = (-x1 + RR * x4) / (CR * (R2 + RR))
     dx2 = 0
-    dx3 = (-x3-RL*x4) / (CL * (R1 + RL))
-    dx4 = (-x4 / L) * (Rb + R1*RL/(R1+RL) + R2*RR/(R2+RR)) \
-          + RL * x3 / (L * (R1 + RL)) \
-          - RR * x1 / (L * (R2 + RR)) + (ITP(t+cycle_offset)/L)
+    itp = ITP(t+cycle_offset)
+    dx3 = -((R_cor + R_car)*x3 + R_cor*itp + R_cor*R_car*x4) / (CL * S_L)   # ITP: same as filling
+    dx4 = (-x4 / L) * (Rb + R1*R_cor*R_car/S_L + R2*RR/(R2+RR)) \
+          + R_cor*R_car * x3 / (L * S_L) \
+          - RR * x1 / (L * (R2 + RR)) \
+          + R_car*(R_cor + R1) * itp / (L * S_L)
     return [dx1, dx2, dx3, dx4]
 
 def P_A(x3, dx3):
@@ -333,9 +341,10 @@ def contraction_end_event(t, x, Ved, cycle_offset):
         dx3 is from the isovolumic equations ([G] eqn 9), the phase that is running.
     """
     x1, x2, x3, x4 = x   # x1=P_CR, x2=Vv, x3=P_CL, x4=flow through L
-    x3 = x3 + ITP(t+cycle_offset)   # VALSALVA FIX: CL is in the chest, so the pressure at its node is x3 (transmural) + ITP
-    dx3 = (-x3-RL*x4) / (CL * (R1 + RL))
-    Pv_active = (E_H(Ved, t) * x[1]+ ITP(t+cycle_offset))
+    itp = ITP(t+cycle_offset)
+    dx3 = -((R_cor + R_car)*x3 + R_cor*itp + R_cor*R_car*x4) / (CL * S_L)
+    x3 = x3 + itp                          # ITP: absolute pressure at the top of C_L (P_A below is absolute)
+    Pv_active = E_H(Ved, t) * x2 + itp     # ITP: absolute ventricle pressure
     #print("Contraction phase: Pv_active =", Pv_active, "P_A =", P_A(x3, dx3), "x1 =", x1, "x2 =", x2, "x3 =", x3, "x4 =", x4)
     return P_A(x3, dx3) - Pv_active   # 0 when Pv reaches P_A
 
@@ -348,14 +357,15 @@ def ejection_end_event(t, x, Ved, cycle_offset):
         dx3 is from the ejection equations ([G] eqn 13).
     """
     x1, x2, x3, x4 = x   # x1=P_CR, x2=Vv, x3=P_CL, x4=flow through L
-    x3 = x3 + ITP(t+cycle_offset)   # VALSALVA FIX: CL is in the chest, so the pressure at its node is x3 (transmural) + ITP
-    dx3 = (RL * (E_H(Ved,t)*x2+ ITP(t+cycle_offset))-(RL+Ra)*x3-RL*Ra*x4) / (CL * RT)
-    Pv_active = (E_H(Ved, t) * x[1] + ITP(t+cycle_offset))
+    itp = ITP(t+cycle_offset)
+    dx3 = (R_cor*R_car*E_H(Ved,t)*x2 - (R_cor*R_car + Ra*(R_cor + R_car))*x3 - Ra*R_cor*itp - Ra*R_cor*R_car*x4) / (CL * S_T)
+    x3 = x3 + itp                          # ITP: absolute pressure at the top of C_L
+    Pv_active = E_H(Ved, t) * x2 + itp     # ITP: absolute ventricle pressure
     #print("Ejection phase: Pv_active =", Pv_active, "P_A =", P_A(x3, dx3), "x1 =", x1, "x2 =", x2, "x3 =", x3, "x4 =", x4)
     return P_A(x3, dx3) - Pv_active   # 0 when Pv reaches P_A
 
 
-def relaxation_end_event(t, x, Ved, cycle_offset): #TODO make changes to the these to make it work during Valsalva
+def relaxation_end_event(t, x, Ved, cycle_offset):
     """
         End of isovolumic relaxation: the mitral valve opens when Pv falls below PAS.
         Returns (PAS - 0.1) - Pv, which goes from negative to positive, so
@@ -365,7 +375,7 @@ def relaxation_end_event(t, x, Ved, cycle_offset): #TODO make changes to the the
         PAS follows PAS_R(t), so the event also works during the strain.
     """
     x1, x2, x3, x4 = x   # x1=P_CR, x2=Vv, x3=P_CL, x4=flow through L
-    Pv_active = (E_H(Ved, t) * x[1]+ITP(t+cycle_offset))
+    Pv_active = E_H(Ved, t) * x2   # ITP: cancels in PAS - Pv
     #print("Relaxation phase: Pv_active =", Pv_active, "x1 =", x1, "x2 =", x2, "x3 =", x3, "x4 =", x4)
     return float(PAS_total(t+cycle_offset, x4_beat)) - Pv_active   # VALSALVA FIX: PAS at this moment. 0 when Pv reaches P_AS. NEW: was 9.9; now follows PAS so it still works when PAS is lowered
 
@@ -401,15 +411,12 @@ def store(sol, phase, cycle_offset):
         and calculates three pressures from them:
             Pv : ventricle pressure
             PA : aortic root pressure (P_A), the one compared with the measurement
-            PB : pressure after Rb, PA - Rb*x4  (what RB measures for NEUROCONTROL)
+            PB : pressure after Rb (node n2), RR*(x1 + R2*x4)/(R2 + RR)  (what RB measures for NEUROCONTROL)
         The equations for Pv and dx3 depend on the phase (which valve is open),
         so they are chosen with if/elif.
         sol.t is the local time; plot_time = sol.t + cycle_offset is the global time.
 
-        Note on PB: it leaves out the drop across L (L*dx4/dt). Over a whole
-        beat this averages to about 0 (x4 is about the same at the start and
-        end of a beat), so the mean of PB over a beat, which the reflex uses,
-        is not affected.
+        Pv and PA are absolute (ITP added). PB is outside the thorax, so it has no ITP.
     """
     plot_time = sol.t + cycle_offset
     record_t.append(plot_time)
@@ -419,57 +426,62 @@ def store(sol, phase, cycle_offset):
     record_x4.append(sol.y[3])
     record_phase.append(phase)
 
-    x3_abs = sol.y[2] + ITP(plot_time)   # VALSALVA FIX: pressure at the CL node = x3 (transmural) + ITP
+    itp = ITP(plot_time)
+    x3_abs = sol.y[2] + itp                                                # ITP: absolute pressure at the top of C_L
     if phase == "filling":
-        pv_values = Pv(plot_time, sol.y[1])                     # passive pressure, [G] eqn 18
-        dx3 = (-x3_abs - RL * sol.y[3]) / (CL * (R1 + RL))    # [G] eqn 5
-        pa_values = P_A(x3_abs, dx3)
+        pv_values = Pv(plot_time, sol.y[1]) + itp                          # passive pressure + ITP, [G] eqn 18
+        dx3 = -((R_cor + R_car)*sol.y[2] + R_cor*itp + R_cor*R_car*sol.y[3]) / (CL*S_L)   # [G] eqn 5 with ITP
     elif phase == "ejection":
-        pv_values = E_H(Ved, sol.t) * sol.y[1]+ITP(sol.t+cycle_offset)   # active pressure, [G] eqn 17
-        dx3 = (RL * (E_H(Ved,sol.t)*sol.y[1]+ITP(sol.t+cycle_offset))-(RL+Ra)*x3_abs-RL*Ra*sol.y[3]) / (CL * RT)  # [G] eqn 13
-        pa_values = P_A(x3_abs, dx3)
+        pv_tm = E_H(Ved, sol.t)*sol.y[1]
+        pv_values = pv_tm + itp                                            # active pressure + ITP, [G] eqn 17
+        dx3 = (R_cor*R_car*pv_tm - (R_cor*R_car + Ra*(R_cor + R_car))*sol.y[2] - Ra*R_cor*itp - Ra*R_cor*R_car*sol.y[3]) / (CL*S_T)   # [G] eqn 13 with ITP
     else:  # contraction or relaxation
-        pv_values = E_H(Ved, sol.t) * sol.y[1]+ITP(sol.t+cycle_offset)   # active pressure, [G] eqn 17
-        dx3 = (-x3_abs-RL*sol.y[3]) / (CL * (R1 + RL))        # [G] eqn 9
-        pa_values = P_A(x3_abs, dx3)
-    ## pressure across RB
-    delta_PB = Rb * sol.y[3]
-    Pb = pa_values - delta_PB
+        pv_values = E_H(Ved, sol.t)*sol.y[1] + itp
+        dx3 = -((R_cor + R_car)*sol.y[2] + R_cor*itp + R_cor*R_car*sol.y[3]) / (CL*S_L)   # [G] eqn 9 with ITP
+    pa_values = P_A(x3_abs, dx3)                                           # absolute aortic root pressure
+    Pb = RR*(sol.y[0] + R2*sol.y[3])/(R2 + RR)    # pressure after Rb (node n2, outside the thorax, no ITP)
     record_PB.append(Pb)
     record_Pv.append(pv_values)
     record_PA.append(pa_values)
 
+k_VM = 0.38629  #TODO
+R_ven   = 84.855  #TODO
+A_reb   = 1.7149  #TODO
+tau_reb = 10.228  #TODO
+x4_mean_prev = 0.014255  #TODO
+
 # ======================================================================
 # Heart parameters ([G] eqn 31) and the Valsalva manoeuvre
 # ======================================================================
-Rm  = 12    # mitral valve resistance, mmHg*s/l (altered from 0.33 to 12 to match the correct physiological range)
-PAS_L= 2   # VALSALVA FIX: was 5. 8 mmHg is a normal left-atrial pressure and gives EDV ~130 ml
+Rm  = 7.6726  #TODO
+PAS_L= 1.3026  #TODO 
 start_time_VM = 60
 end_time_VM = start_time_VM + 15
-Ra = 0.6*20
-Fix_factor_passive = 0.0045
+Ra = 4.6127  #TODO 
+Fix_factor_passive = 0.0042992  #TODO
 # ======================================================================
 # Arterial-load parameters ([G] eqn 32, circuit in [G] Fig. 2)
 # ======================================================================
-CL = 2.35e-4 * 10 # VALSALVA FIX: was *5 (lowers the pulse pressure). the lower it is, the more pressure in the ascending aorta, but it reduces stroke volume
-R1 = 60 # VALSALVA FIX: was 60*3 (resting BP ~138/80 instead of 87/17). Sets the height of the notch, and also the height of the curve.
-CR = 1.33e-4 *8# the lower it is, the more pressure in the descending aorta, but it reduces stroke volume
-R2 = 300.0*0.1 # a high value removes the notch, increases amplitude, lowers the cutting point. A 0.x value raises the cutting point, but also the pressure
-RL = 12640.0 * 0.2 # the lower it is, the more volume ejected per beat.
-Rb = 60.0 # if it increases, the pressure rises but the cut points do not.
-L  = 5.0   # SHAPE FIX: was 21.9 ([G], dog). Inertance of the blood [mmHg*s^2/l]. With 21.9 the L-CL/CR circuit rang at ~1.3 Hz
-           # (a hump in diastole, backflow in x4); with 5 it rings at ~2.6 Hz and is damped, so it gives a dicrotic notch
+CL = 0.0020229  #TODO
+R1 = 70.437  #TODO
+CR = 0.00050421  #TODO
+R2 = 23.842  #TODO
+RL = 12640.0 * 0.2 #TODO
+Rb = 68.137  #TODO
+L  = 5.986  #TODO
+R_cor = 32292 #TODO  # ITP: coronary bed [mmHg*s/l], drains into the right atrium -> stands on ITP
+R_car = 1887.8 #TODO  # ITP: carotid bed [mmHg*s/l], drains into veins outside the thorax -> stands on 0
+S_L = R_cor*R_car + R1*R_car + R1*R_cor              # ITP: proximal block, valve closed ([G]'s (R1+RL), times R_cor+R_car)
+S_T = R1*R_cor*R_car + Ra*R_cor*R_car + Ra*R1*R_car + Ra*R1*R_cor   # ITP: proximal block, valve open ([G]'s RT, times R_cor+R_car)
 RT = R1* Ra + R1*RL + Ra*RL   # total resistance, mmHg*s/l
 h0, h1, h2 = 0.234, 147.0, 106000.0
 # ======================================================================
 # Active elastance ([G] eqns 17, 20-29) - the ventricle during systole
 # ======================================================================
-D = -150
-scale_A = 12    # VALSALVA FIX: was 6.5. Stronger contraction, SV 30 -> 84 ml
-scale_B = 0.17  # SHAPE FIX: was 0.2 (0.4 originally). Slightly wider elastance curve; a wider one (0.12) made the valves fail during the strain
-scale_C = 4.7   # SHAPE FIX: was 5.5. Elastance peak earlier, so isovolumic contraction is ~0.12 s instead of ~0.19 s
-afs = 1.080   # NEUROCONTROL: constant amplitude factor of E_H (was the  afs(fs); value at P = 92 mmHg)
-bfs = 1.018   # NEUROCONTROL: constant time factor of E_H (was the Ursino bfs(fs); value at P = 92 mmHg)
+D = -212.99  #TODO
+scale_A = 16.916  #TODO
+scale_B = 0.25065  #TODO
+scale_C = 5.3187  #TODO
 
 # ======================================================================
 # The events for the sovle IVP of the four phases ([G] eqns 3-14)
@@ -483,19 +495,19 @@ ejection_end_event.direction = +1 # PA - Pv goes from negative to positive when 
 # ======================================================================
 # Peripheral resistance (NEUROCONTROL: constant, no reflex on RR)
 # ======================================================================                # RR. CHANGED FROM [G]: 8550 -> 8550*0.2 #? but why?
-RR = 8550*0.2                         # NEUROCONTROL: RR is constant (the Ursino RR reflex was removed)
+RR = 528.68  #TODO
 RG = Rb + (R2*RR/(RR + R2))         # [G] eqn 16. Constant now that RR is constant
 
 # ======================================================================
 # NEUROCONTROL parameters ([K], resting values from Ogoh 2003)
 # ======================================================================
-HR_rest_nc  = 64.0              # resting heart rate, bpm (Ogoh 2003, Table 1, rest)
-HR_range_nc = 120.0              # HR_max - HR_min, bpm (Ogoh 2003, rest)
-G_max_nc    = -0.35             # max gain at P_c, bpm/mmHg (typical resting value, assumed)
+HR_rest_nc  = 75.761  #TODO            # resting heart rate, bpm (Ogoh 2003, Table 1, rest)
+HR_range_nc = 32.396  #TODO             # HR_max - HR_min, bpm (Ogoh 2003, rest)
+G_max_nc    = -1.0808  #TODO           # max gain at P_c, bpm/mmHg (typical resting value, assumed)
 HR_max_nc   = HR_rest_nc + HR_range_nc/2     # highest HR (low pressure), 77 bpm
 HR_min_nc   = HR_rest_nc - HR_range_nc/2     # lowest HR (high pressure), 51 bpm
-k_nc        = -10*G_max_nc/HR_range_nc        # steepness, 1/mmHg (from G_max = -(HR_max - HR_min)*k/4)
-D_HR_nc     = 2.0               # HR DELAY: pure delay between the RB pressure and the heart rate, s
+k_nc        = -2.9986*G_max_nc/HR_range_nc #TODO       # steepness, 1/mmHg (from G_max = -(HR_max - HR_min)*k/4)
+D_HR_nc     = 2.0  #TODO            # HR DELAY: pure delay between the RB pressure and the heart rate, s
 t_close_nc  = 20.0              # s: open loop before this time, closed loop after (strain starts at start_time_VM)
 n_setpoint_nc = 5               # number of beats averaged to find P_c
 P_c_nc = None                   # centring pressure, measured just before the loop is closed
@@ -514,7 +526,7 @@ record_T_beat, record_meanPB, record_beat_start = [], [], []  # one value per be
 record_meanPB_time = []  # HR DELAY: global time at the end of each beat, when its meanPB was measured
 record_HR_target = []  # NEUROCONTROL: HR asked for by the curve after each beat
 record_t1, record_t2, record_t3, record_t_fill = [], [], [], []  # NEUROCONTROL: length of each phase, per beat [s]
-record_Ved, record_Ves = [], [] # EDV and ESV 
+record_Ved, record_Ves = [], [] # EDV and ESV
 
 # solve_ivp settings
 t_span = (0, 1)   # A maximal cutoff for every phase (this should never be reached, the events stop it first)
@@ -573,7 +585,7 @@ for i in range(n_beats): # one heart beat per loop
     #print(sol_ejection.status)
     #print("RR",RR)
     store(sol_ejection, "ejection", cycle_offset)
-    Ves = sol_ejection.y[1,-1] # ESV after the ejection 
+    Ves = sol_ejection.y[1,-1] # ESV after the ejection
     record_Ves.append(Ves) # stored the ESV for later use
 
     # --- 3. Isovolumic relaxation ([G] eqns 7-10, the same equations as the contraction) ---
@@ -625,7 +637,7 @@ for i in range(n_beats): # one heart beat per loop
     x4_all = np.concatenate(record_x4[-4:]) # the last 4 phases from the record_x4 list (the phases from the current beat) is put together in one array, so it contains the x4 values of the whole beat
     x4_mean_prev = _trapz(x4_all, tt)/(tt[-1] - tt[0])   # the mean flow through L is calculated over the whole beat and stored in x4_mean_prev, which is used by PAS_R in the next beat
 
-    #TODO: add RR neural control 
+    
     if t_end < t_close_nc:
         # NEUROCONTROL open loop: HR fixed at rest while the model settles
         HR_next = HR_rest_nc
@@ -648,12 +660,12 @@ for i in range(n_beats): # one heart beat per loop
     # ---- NEUROCONTROL step 3: heart period of the next beat ----
     T_beat = 60/HR_next
 
-    if t_end > 6: 
+    if t_end > t_close_nc + 6:                                            # RR FIX: RR control only after the loop is closed (P_c_nc exists) + 6 s delay
         HR_needed = t_end - 6
-        for j in range(len(record_HR_target) -1, -1, -1): 
-            if 6 <= record_meanPB_time[j] <= HR_needed:
-                RR = 700 + RR_neurocontrol(record_Ved[j], record_Ves[j+1], record_HR_target[j], record_meanPB[j]) # EDV, ESV and heart rate 6 seconds ago for the function to calculate the new RR
-                RG = Rb + (R2*RR/(RR + R2))  
+        for j in range(len(record_HR_target) -1, -1, -1):
+            if t_close_nc <= record_meanPB_time[j] <= HR_needed:          # RR FIX: only closed-loop beats, at least 6 s old
+                RR = 700 + RR_neurocontrol(record_Ved[j], record_Ves[j+1], record_HR_target[j], P_c_nc) # RR FIX: set point P_c_nc instead of the measured record_meanPB[j]
+                RG = Rb + (R2*RR/(RR + R2))
                 break
   #print(f"NEUROCONTROL: mean P_RB = {meanPB:.1f} mmHg -> next T = {T_beat:.3f} s ({HR_next:.1f} bpm)")
 

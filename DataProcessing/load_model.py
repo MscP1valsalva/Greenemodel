@@ -24,7 +24,10 @@ def run_greene_model():
     """
         Runs model_simulation.py and returns: \n
         t : time [s] (numpy array) \n
-        pa : aortic pressure [mmHg] (numpy array)
+        pa : aortic pressure [mmHg] (numpy array) \n
+        pb : pressure after Rb, at the RB input [mmHg] (numpy array) \n
+        beat_start : start time of each beat [s] (numpy array) \n
+        T_beat : length of each beat [s], set by NEUROCONTROL (numpy array)
 
         The number of heart cycles is set in model_simulation.py (range(...) in its loop).
 
@@ -42,12 +45,15 @@ def run_greene_model():
     # np.concatenate puts them after each other into one long array
     t = np.concatenate(model["record_t"])
     pa = np.concatenate(model["record_PA"])
+    pb = np.concatenate(model["record_PB"])
+    beat_start = np.array(model["record_beat_start"])   # start time of each beat [s]
+    T_beat = np.array(model["record_T_beat"])           # length of each beat [s], set by NEUROCONTROL
 
     # One phase ends at exactly the same time as the next one starts, so some
     # times appear twice. np.unique keeps each time once (sorted), and index
     # tells which positions were kept, so we keep the matching pressures
     t, index = np.unique(t, return_index=True)
-    return t, pa[index]
+    return t, pa[index], pb[index], beat_start, T_beat
 
 
 def sample(t, signal, fs):
@@ -91,7 +97,7 @@ if __name__ == "__main__":
     bp_peaks, rr = systolic_blood_peaks(bp, fs)
 
     # --- Model (number of cycles is set in model_simulation.py) ---
-    t_model, pa_model = run_greene_model()
+    t_model, pa_model, _, _, _ = run_greene_model()
     t_model, pa_model = sample(t_model, pa_model, fs)
     model_peaks, _ = systolic_blood_peaks(pa_model, fs)
 

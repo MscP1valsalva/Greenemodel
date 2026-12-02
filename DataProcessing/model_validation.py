@@ -10,14 +10,21 @@ fit the measurement. Only the samples during Finapres calibrations are left
 out, because the measurement has no real blood pressure there and we dont want to compare the model with a flat line. :)
 
 Functions in this file:
+    distribution  - median and percentile band of one curve over all subjects
+    plot_distributions - MAP, HR and PP of all subjects (distribution) with the model on top
     valid_samples - which samples of the measurement can be used for the comparison
     compare       - Pearson correlation and RMSE between measurement and model. pearson correlation shows if the two curves
                     rise and fall at the same times, RMSE shows if the level is right.
     map_curve     - the MAP of each beat, as a curve with one value per sample
+    heart_rate_curve - the heart rate of each beat (from the peaks), as a curve with one value per sample
+    model_heart_rate_curve - the model heart rate straight from NEUROCONTROL (60 / T_beat), as a curve
+    pulse_pressure_curve - the pulse pressure of each beat, as a curve with one value per sample
+    phase_correlation - correlation of the changes (first derivative) in each Valsalva phase
     compare_all_subjects - runs the comparison for every subject, so you can get the mean and standard deviation.
                            Also keeps the curves of every subject for plotting
     per_subject   - groups the measurements of each person (subj 2.1 ... 2.4 -> subj 2)
-    plot_subject  - plots the blood pressure and MAP of one subject against the model
+    valsalva_phases - start and end time of each Valsalva phase
+    plot_subject  - plots the blood pressure, MAP, HR and PP of one subject against the model
 
 Run this file directly to compare the model with all subjects, and then choose
 a subject to plot.
@@ -26,15 +33,21 @@ import seaborn.objects as so
 import numpy as np
 import pandas as pd
 from matplotlib import pyplot as plt
+from matplotlib.lines import Line2D
+from matplotlib.patches import Patch
 
 from load_model import run_greene_model, sample
 from preprocessing import (DATA_DIR, load_data, read_vm_start, systolic_blood_peaks, choose_subject,
                            mean_artial_pressure, pulse_pressure, normal_beats, beat_averge, BEAT_WINDOW)
 
-def distribution(curves, key="map_measurement", ylabel="MAP [mmHg]", ax=None):
+def distribution(curves, key, ylabel, ax):
     """
-        Median and percentile bands of one curve over all subjects.
-        ax : the matplotlib axes to draw on. None = open its own figure
+        curves : the curves of each subject, from compare_all_subjects \n
+        key : which curve to show, e.g. "map_measurement" \n
+        ylabel : label of the y-axis \n
+        ax : the matplotlib axes to draw on \n
+
+        Median and 16-84 percentile band of one curve over all subjects.
     """
     frames = []
     for name, c in curves.items():
@@ -51,21 +64,20 @@ def distribution(curves, key="map_measurement", ylabel="MAP [mmHg]", ax=None):
     data = pd.concat(frames, ignore_index=True)
 
     p = so.Plot(data, x="time", y="signal")
-    for tail in [16]:                               # ~±1 SD and ~±2 SD bands
-        p = p.add(so.Band(), so.Perc([tail, 100 - tail]))
+    p = p.add(so.Band(), so.Perc([16, 84]))         # 16-84 percentile, ~±1 SD
     p = p.add(so.Line(), so.Agg("median"))
     p = p.label(x="Time [s]", y=ylabel)
-    if ax is None:
-        p.show()
-    else:
-        p.on(ax).plot()     # draw on the given axes; plt.show() is called by the caller
+    p.on(ax).plot()     # draw on the given axes; plt.show() is called by the caller
 
 
 def plot_distributions(curves, figsize=(7, 10)):
     """
+        curves : the curves of each subject, from compare_all_subjects \n
+
         Shows the distribution of MAP, heart rate and pulse pressure over all
         subjects in one figure, one curve per row, with the same time axis,
-        and the model on top of it.
+        and the model on top of it. The model heart rate is 60 / T_beat,
+        straight from the model, averaged over BEAT_WINDOW beats like the measurement.
     """
     # (measurement key, model key, y-axis label) for each row
     panels = [("map_measurement", "map_model", "MAP [mmHg]"),
@@ -99,8 +111,23 @@ def plot_distributions(curves, figsize=(7, 10)):
     for ax in axes[:-1]:
         ax.set_xlabel("")
 
-    axes[0].legend(loc="upper right")
-    fig.tight_layout()
+    # The x-axis is shared, so setting it on one plot sets it on all three
+    axes[0].set_xlim(25, 125)
+
+    # One legend for the whole figure, above the top plot (like plot_subject).
+    # seaborn doesn't give its band and median line a label for the legend,
+    # so make those two entries by hand (seaborn uses the first colour, C0)
+    handles, labels = axes[0].get_legend_handles_labels()       # the Model line
+    handles = [Line2D([0], [0], color="C0", lw=1.5),
+               Patch(color="C0", alpha=0.2)] + handles
+    labels = ["Measurements mean", "Measurements 1 SD"] + labels
+    fig.legend(handles, labels, loc="upper center", ncol=len(labels), frameon=False)
+
+    # Make the plots not overlap, and leave room at the top for the legend
+    fig.tight_layout(rect=[0, 0, 1, 0.96])
+
+    # Save before plt.show(), because after you close the window the figure is empty
+    fig.savefig("VM_distributions.png", dpi=300)
     plt.show()
 
 
@@ -219,6 +246,21 @@ def heart_rate_curve(signal, peaks, t, fs, window=1, check_calibration=True):
     return np.interp(t, t[beat_end], hr)
 
 
+def model_heart_rate_curve(beat_start, T_beat, t, window=1):
+    """
+        beat_start : start time of each model beat [s] (numpy array) \n
+        T_beat : length of each model beat [s], set by NEUROCONTROL (numpy array) \n
+        t : time axis [s] (model time, starting at 0) \n
+        window : number of beats to average over (beat_averge), 1 = no averaging \n
+
+        The heart rate of the model straight from NEUROCONTROL (60 / T of each
+        beat), turned into a curve with one value per sample, placed at the end
+        of each beat, the same as heart_rate_curve does for the measurement.
+    """
+    hr = beat_averge(window, 60 / T_beat)
+    return np.interp(t, beat_start + T_beat, hr)
+
+
 def pulse_pressure_curve(signal, peaks, t, fs, window=1, check_calibration=True):
     """
         signal : blood pressure (numpy array) \n
@@ -269,21 +311,26 @@ def phase_correlation(measured, model, valid, t, fs):
     return r
 
 
-def compare_all_subjects(pa_model, fs, adc_finapres):
+def compare_all_subjects(pa_model, fs, adc_finapres, beat_start, T_beat):
     """
         pa_model : sampled model pressure [mmHg] (numpy array) \n
         fs : sampling frequency [Hz] \n
         adc_finapres : Finapres conversion [mmHg/V] \n
+        beat_start : start time of each model beat [s] (from run_greene_model) \n
+        T_beat : length of each model beat [s], set by NEUROCONTROL. The model
+                 heart rate is taken from this (model_heart_rate_curve) \n
 
         Compares the model with every measurement file in DataFolder:
           1. shift the measurement so it starts at VM_START, like in the model, and cut both to the time both cover
           2. find the valid samples (no calibrations)
           3. compare the blood pressure curves with compare()
-          4. compare the MAP curves with compare()
+          4. compare the MAP, PP and HR curves with compare()
+          5. correlate the changes of MAP, HR and PP in each Valsalva phase (phase_correlation)
 
         Returns: \n
         table : a table (pandas DataFrame) with one row per subject and the
-                columns: heart_rate, r, rmse, r_map, rmse_map, r_pp, rmse_pp, used_percent.
+                columns: heart_rate, r, rmse, r_map, rmse_map, r_pp, rmse_pp,
+                r_hr, rmse_hr, used_percent.
                 Use table.mean() and table.std() to get the mean and standard
                 deviation over all subjects. \n
         phase_table : one row per subject, with the Pearson r between the
@@ -295,8 +342,7 @@ def compare_all_subjects(pa_model, fs, adc_finapres):
                  curves["subj 2.1"]["t"] is the time axis of subj 2.1 (model
                  time: the strain starts at VM_START for every subject).
                  The keys inside are: t, bp, pa, map_measurement, map_model,
-                 hr_measurement, hr_model, pp_measurement, pp_model, valid,
-                 vm_start (the strain start in the original recording)
+                 hr_measurement, hr_model, pp_measurement, pp_model, valid
     """
     # The model is the same for every subject, so find its peaks only once
     model_peaks, _, _ = systolic_blood_peaks(pa_model, fs, check_calibration=False)
@@ -358,6 +404,11 @@ def compare_all_subjects(pa_model, fs, adc_finapres):
         pp_model = pulse_pressure_curve(pa_cut, model_peaks_cut, t, fs, check_calibration=False)
         r_pp, rmse_pp = compare(pp_measurement, pp_model, valid)
 
+        # --- Compare heart rate ---
+        hr_measurement = heart_rate_curve(bp_cut, bp_peaks_cut, t, fs)
+        hr_model = model_heart_rate_curve(beat_start, T_beat, t)
+        r_hr, rmse_hr = compare(hr_measurement, hr_model, valid)
+
         # --- Changes (first derivative) of MAP, HR and PP in each Valsalva phase ---
         # One row of phase_table: r_dMAP_I, r_dMAP_II, ..., r_dPP_IV
         # The curves are averaged over PHASE_WINDOW beats first: without it the
@@ -366,7 +417,10 @@ def compare_all_subjects(pa_model, fs, adc_finapres):
         phase_row = {"subject": name}
         for label, curve in [("MAP", map_curve), ("HR", heart_rate_curve), ("PP", pulse_pressure_curve)]:
             measured = curve(bp_cut, bp_peaks_cut, t, fs, PHASE_WINDOW)
-            model = curve(pa_cut, model_peaks_cut, t, fs, PHASE_WINDOW, check_calibration=False)
+            if label == "HR":
+                model = model_heart_rate_curve(beat_start, T_beat, t, PHASE_WINDOW)
+            else:
+                model = curve(pa_cut, model_peaks_cut, t, fs, PHASE_WINDOW, check_calibration=False)
             for phase, r_phase in phase_correlation(measured, model, valid, t, fs).items():
                 phase_row[f"r_d{label}_{phase}"] = r_phase
         phase_results.append(phase_row)
@@ -381,6 +435,8 @@ def compare_all_subjects(pa_model, fs, adc_finapres):
             "rmse_map": rmse_map,
             "r_pp": r_pp,
             "rmse_pp": rmse_pp,
+            "r_hr": r_hr,
+            "rmse_hr": rmse_hr,
             # valid.mean() is the fraction of True values, so x100 gives the percentage used
             "used_percent": 100 * valid.mean(),
         })
@@ -395,11 +451,10 @@ def compare_all_subjects(pa_model, fs, adc_finapres):
             "map_measurement": map_curve(bp_cut, bp_peaks_cut, t, fs, BEAT_WINDOW),
             "map_model": map_curve(pa_cut, model_peaks_cut, t, fs, BEAT_WINDOW, check_calibration=False),
             "hr_measurement": heart_rate_curve(bp_cut, bp_peaks_cut, t, fs, BEAT_WINDOW),
-            "hr_model": heart_rate_curve(pa_cut, model_peaks_cut, t, fs, BEAT_WINDOW, check_calibration=False),
+            "hr_model": model_heart_rate_curve(beat_start, T_beat, t, BEAT_WINDOW),
             "pp_measurement": pulse_pressure_curve(bp_cut, bp_peaks_cut, t, fs, BEAT_WINDOW),
             "pp_model": pulse_pressure_curve(pa_cut, model_peaks_cut, t, fs, BEAT_WINDOW, check_calibration=False),
             "valid": valid,
-            "vm_start": vm_start,    # strain start in the original recording [s]
         }
 
     # Turn the list of dictionaries into a table: one row per subject, and the
@@ -408,9 +463,6 @@ def compare_all_subjects(pa_model, fs, adc_finapres):
     table = pd.DataFrame(results).set_index("subject")
     phase_table = pd.DataFrame(phase_results).set_index("subject")
     return table, phase_table, curves
-
-def changes(curves, key): 
-    np.gradient(curves)
 
 
 def per_subject(table):
@@ -435,7 +487,7 @@ def per_subject(table):
 VM_START = 60
 
 # Typical length of each phase [s] for a 15 s strain (I + II = the strain)
-PHASE_DURATIONS = {"I": 3, "II": 13, "III": 3, "IV": 30}
+PHASE_DURATIONS = {"I": 3, "II": 13, "III": 2, "IV": 30}
 
 # Number of beats MAP, HR and PP are averaged over before their derivative is
 # taken in phase_correlation (the plots use BEAT_WINDOW from preprocessing.py)
@@ -458,9 +510,8 @@ def valsalva_phases(start, durations=PHASE_DURATIONS):
     return phases
 
 
-def plot_subject(name, c, vm_start=VM_START, fontsize=15, figsize=(7, 13)):
+def plot_subject(c, vm_start=VM_START, fontsize=15, figsize=(7, 13)):
     """
-        name : subject name, used as the title (string) \n
         c : the curves of this subject, e.g. curves["subj 2.1"] from compare_all_subjects \n
         vm_start : time [s] where the strain starts, used to draw the Valsalva phases \n
         fontsize : size of all the text in the figure \n
@@ -558,15 +609,14 @@ if __name__ == "__main__":
     # The number of cycles is set in model_simulation.py.
     # The model is the same for every subject, so it only runs once
     print("Running the model...")
-    t_model, pa_model = run_greene_model()
-    t_model, pa_model = sample(t_model, pa_model, fs)       # same time steps as the measurement
-    _, rr_model, _ = systolic_blood_peaks(pa_model, fs, check_calibration=False)
-    print(f"Heart rate from model: {(60 / rr_model).mean():.1f} bpm")
+    t_model, pa_model, _, beat_start, T_beat = run_greene_model()
+    _, pa_model = sample(t_model, pa_model, fs)       # same time steps as the measurement
+    print(f"Heart rate from model: {(60 / T_beat).mean():.1f} bpm")
 
     # --- Compare the model with all subjects ---
     # All calculations happen here, once. The menu below only shows the results
     print("Comparing the model with all subjects...")
-    table, phase_table, curves = compare_all_subjects(pa_model, fs, adc_finapres)
+    table, phase_table, curves = compare_all_subjects(pa_model, fs, adc_finapres, beat_start, T_beat)
 
     # One row per subject, with 2 decimals
     print(table.round(2))
@@ -610,4 +660,4 @@ if __name__ == "__main__":
         print(table.loc[name].round(2))        # this subject's row in the table
 
         # Close the figure window to choose a new subject
-        plot_subject(name, curves[name])
+        plot_subject(curves[name])
