@@ -157,8 +157,9 @@ def ITP(t_global):
 
     breathing_frequency = 14/60     # Normal breathing frequency is 14 breaths per minute -> here calculated to seconds (Hz)
     breathing_ITP_offset = -5     # Offset of -5, because this is the mean ITP during breathing (between -4mmHg (exsp.) and -6mmHg (insp.))
-    breathing_cos =  np.where((t_global>=start_time_VM)&(t_global<=end_time_VM),0,breathing_ITP_offset + np.cos(2*np.pi * breathing_frequency * t_global))       # Cosinus wave, that represents normal breathing. 0 during VM
-    return u + breathing_cos
+    breathing_cos =  np.where((t_global>=start_time_VM-3)&(t_global<=end_time_VM),0,breathing_ITP_offset + np.cos(2*np.pi * breathing_frequency * t_global))       # Cosinus wave, that represents normal breathing. 0 during VM
+    deep_inhale = np.where((t_global>=start_time_VM-3)&(t_global<=start_time_VM),-20,0) # Adding a -20 mmHg pressure during the 3 seconds before the VM, to represent a deep inhale before the strain
+    return u + breathing_cos + deep_inhale
 
 def Pv(t_global,Vv):
     """
@@ -397,6 +398,16 @@ def HR_neurocontrol(P):
     return HR_min_nc + (HR_max_nc - HR_min_nc)/(1 + np.exp(k_nc*(P - P_c_nc)))
 
 def RR_neurocontrol(EDV, ESV, HR, MAP):
+    '''
+        EDV : end-diastolic volume [l] \n
+        ESV : end-systolic volume [l] \n
+        HR : heart rate [bpm] \n
+        MAP : mean arterial pressure [mmHg] \n
+
+        NEUROCONTROL: The change in peripheral resistance (RR) is calculated as
+        the inverse of TPC (Total Peripheral Conductance) from the Ogoh paper (maybe 2003). 
+        Here the formula is: TPC = CO/MAP, where CO is cardiac output.
+    '''
     CO = (EDV - ESV) * HR/60
     return MAP/CO
 
@@ -425,6 +436,7 @@ def store(sol, phase, cycle_offset):
     record_x3.append(sol.y[2])
     record_x4.append(sol.y[3])
     record_phase.append(phase)
+    record_ITP.append(ITP(plot_time))
 
     itp = ITP(plot_time)
     x3_abs = sol.y[2] + itp                                                # ITP: absolute pressure at the top of C_L
@@ -527,6 +539,7 @@ record_meanPB_time = []  # HR DELAY: global time at the end of each beat, when i
 record_HR_target = []  # NEUROCONTROL: HR asked for by the curve after each beat
 record_t1, record_t2, record_t3, record_t_fill = [], [], [], []  # NEUROCONTROL: length of each phase, per beat [s]
 record_Ved, record_Ves = [], [] # EDV and ESV
+record_ITP = [] # Array for storring ITP values for plotting
 
 # solve_ivp settings
 t_span = (0, 1)   # A maximal cutoff for every phase (this should never be reached, the events stop it first)
@@ -820,5 +833,14 @@ if __name__ == "__main__":
     plt.ylabel("P [mmHg]")
     plt.grid(True)
     print("Mean pressure after Rb: ", np.mean(pb_all), "mmHg")
+
+    # --------- Intrathoracic pressure ---------
+    plt.figure(figsize=(10, 6))
+    for t, itp, phase in zip(t_segments, record_ITP, record_phase):
+        plt.plot(t, itp, color=PHASE_COLORS[phase])
+    plt.title("Intrathoracic pressure (ITP)")
+    plt.xlabel("Time [s]")
+    plt.ylabel("ITP [mmHg]")
+    plt.grid(True)
 
     plt.show()
