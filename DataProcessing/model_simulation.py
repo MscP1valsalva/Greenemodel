@@ -468,7 +468,7 @@ x4_mean_prev = 0.014255  #TODO
 Rm  = 7.6726  #TODO
 PAS_L= 1.3026  #TODO 
 start_time_VM = 60
-end_time_VM = start_time_VM + 15
+end_time_VM = start_time_VM + 15 #TODO Only change between 14-16
 Ra = 4.6127  #TODO 
 Fix_factor_passive = 0.0042992  #TODO
 # ======================================================================
@@ -481,8 +481,8 @@ R2 = 23.842  #TODO
 RL = 12640.0 * 0.2 #TODO
 Rb = 68.137  #TODO
 L  = 5.986  #TODO
-R_cor = 32292 #TODO  # ITP: coronary bed [mmHg*s/l], drains into the right atrium -> stands on ITP
-R_car = 1887.8 #TODO  # ITP: carotid bed [mmHg*s/l], drains into veins outside the thorax -> stands on 0
+R_cor = 32292 #TODO 
+R_car = 1887.8 #TODO
 S_L = R_cor*R_car + R1*R_car + R1*R_cor              # ITP: proximal block, valve closed ([G]'s (R1+RL), times R_cor+R_car)
 S_T = R1*R_cor*R_car + Ra*R_cor*R_car + Ra*R1*R_car + Ra*R1*R_cor   # ITP: proximal block, valve open ([G]'s RT, times R_cor+R_car)
 RT = R1* Ra + R1*RL + Ra*RL   # total resistance, mmHg*s/l
@@ -507,20 +507,20 @@ ejection_end_event.direction = +1 # PA - Pv goes from negative to positive when 
 # ======================================================================
 # Peripheral resistance (NEUROCONTROL: constant, no reflex on RR)
 # ======================================================================                # RR. CHANGED FROM [G]: 8550 -> 8550*0.2 #? but why?
-RR = 528.68  #TODO
+RR = 1344 #TODO
 RG = Rb + (R2*RR/(RR + R2))         # [G] eqn 16. Constant now that RR is constant
 
 # ======================================================================
 # NEUROCONTROL parameters ([K], resting values from Ogoh 2003)
 # ======================================================================
-HR_rest_nc  = 75.761  #TODO            # resting heart rate, bpm (Ogoh 2003, Table 1, rest)
-HR_range_nc = 32.396  #TODO             # HR_max - HR_min, bpm (Ogoh 2003, rest)
-G_max_nc    = -1.0808  #TODO           # max gain at P_c, bpm/mmHg (typical resting value, assumed)
+HR_rest_nc  = 75.761  #TODO
+HR_range_nc = 32.396  #TODO
+G_max_nc    = -1.0808  #TODO
 HR_max_nc   = HR_rest_nc + HR_range_nc/2     # highest HR (low pressure), 77 bpm
 HR_min_nc   = HR_rest_nc - HR_range_nc/2     # lowest HR (high pressure), 51 bpm
-k_nc        = -2.9986*G_max_nc/HR_range_nc #TODO       # steepness, 1/mmHg (from G_max = -(HR_max - HR_min)*k/4)
-D_HR_nc     = 2.0  #TODO            # HR DELAY: pure delay between the RB pressure and the heart rate, s
-t_close_nc  = 20.0              # s: open loop before this time, closed loop after (strain starts at start_time_VM)
+k_nc        = -2.9986*G_max_nc/HR_range_nc #TODO the steepness constant
+D_HR_nc     = 2           # HR DELAY: pure delay between the RB pressure and the heart rate, s
+t_close_nc  = 7.0              # s: open loop before this time, closed loop after (strain starts at start_time_VM)
 n_setpoint_nc = 5               # number of beats averaged to find P_c
 P_c_nc = None                   # centring pressure, measured just before the loop is closed
 _trapz = getattr(np, "trapezoid", None) or np.trapz #? this seems extensive. maybe just make sure you have the right numpy
@@ -570,7 +570,7 @@ for i in range(n_beats): # one heart beat per loop
     # First beat: a state taken from the end of an earlier run, so the model starts
     # close to a steady beat. Later beats: start where the last filling ended.
     if i == 0:
-        x0 = [83.4146, 0.12793, 87.49025, 0.02377]   # SHAPE FIX: resting end-of-filling state with the new L, scale_B, scale_C
+        x0 = [83.4146, 0.12793, 87.49025, 0.02377] #TODO 
         Ved = 0.12793
     else:
          x0 = [sol_filling.y[0,-1], sol_filling.y[1,-1], sol_filling.y[2,-1], sol_filling.y[3,-1]]  # final state of filling phase
@@ -673,12 +673,11 @@ for i in range(n_beats): # one heart beat per loop
     # ---- NEUROCONTROL step 3: heart period of the next beat ----
     T_beat = 60/HR_next
 
-    if t_end > t_close_nc + 6:                                            # RR FIX: RR control only after the loop is closed (P_c_nc exists) + 6 s delay
+    if t_end > t_close_nc:                                            # RR FIX: RR control only after the loop is closed (P_c_nc exists) + 6 s delay
         HR_needed = t_end - 6
         for j in range(len(record_HR_target) -1, -1, -1):
             if t_close_nc <= record_meanPB_time[j] <= HR_needed:          # RR FIX: only closed-loop beats, at least 6 s old
-                RR = 700 + RR_neurocontrol(record_Ved[j], record_Ves[j+1], record_HR_target[j], P_c_nc) # RR FIX: set point P_c_nc instead of the measured record_meanPB[j]
-                RG = Rb + (R2*RR/(RR + R2))
+                RR = 700 + RR_neurocontrol(record_Ved[j], record_Ves[j+1], record_HR_target[j], P_c_nc) #TODO Constant part 
                 break
   #print(f"NEUROCONTROL: mean P_RB = {meanPB:.1f} mmHg -> next T = {T_beat:.3f} s ({HR_next:.1f} bpm)")
 
