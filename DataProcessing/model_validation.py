@@ -68,6 +68,7 @@ def distribution(curves, key, ylabel, ax):
     p = p.add(so.Line(), so.Agg("median"))
     p = p.label(x="Time [s]", y=ylabel)
     p.on(ax).plot()     # draw on the given axes; plt.show() is called by the caller
+    return data         # the samples of all subjects, the band is computed from these
 
 
 def plot_distributions(curves, figsize=(7, 10)):
@@ -93,8 +94,17 @@ def plot_distributions(curves, figsize=(7, 10)):
 
     fig, axes = plt.subplots(len(panels), 1, sharex=True, figsize=figsize)
     for ax, (key, model_key, ylabel) in zip(axes, panels):
-        distribution(curves, key, ylabel, ax=ax)                         # bands + median
+        data = distribution(curves, key, ylabel, ax=ax)                  # bands + median
         ax.plot(longest["t"], longest[model_key], color="tab:red", lw=1.5, label="Model")
+
+        # How many model samples lie inside the 16-84 percentile band.
+        # Same percentiles as so.Perc in distribution, so it is the band in the plot.
+        # Only count the part that is shown (25-125 s, see set_xlim below)
+        band = data.groupby("time")["signal"].quantile([0.16, 0.84]).unstack()
+        band = band.loc[40:125]
+        model = np.interp(band.index, longest["t"], longest[model_key])
+        inside = (model >= band[0.16]) & (model <= band[0.84])
+        print(f"{ylabel}: {inside.sum()}/{len(inside)} model samples inside the band ({inside.mean():.1%})")
 
         # One lightly coloured band per Valsalva phase, full height of the plot
         # (the same colours as in plot_subject)
@@ -611,39 +621,11 @@ if __name__ == "__main__":
     print("Running the model...")
     t_model, pa_model, _, beat_start, T_beat = run_greene_model()
     _, pa_model = sample(t_model, pa_model, fs)       # same time steps as the measurement
-    print(f"Heart rate from model: {(60 / T_beat).mean():.1f} bpm")
-
-    # --- Compare the model with all subjects ---
-    # All calculations happen here, once. The menu below only shows the results
-    print("Comparing the model with all subjects...")
+    
     table, phase_table, curves = compare_all_subjects(pa_model, fs, adc_finapres, beat_start, T_beat)
-
-    # One row per subject, with 2 decimals
-    print(table.round(2))
-
-    # Mean and standard deviation over all subjects, for every column at once.
-    # pandas std() is the sample standard deviation (divides by N - 1)
-    print("\nOver all subjects:")
-    print(table.agg(["mean", "std"]).round(2))
 
     # --- One line per person, from their four measurements ---
     subject_mean, subject_std = per_subject(table)
-
-    # Show each value as "mean ± std" of that person's measurements
-    print("\nPer subject (mean ± std of the measurements of each person):")
-    print(subject_mean.round(2).astype(str) + " ± " + subject_std.round(2).astype(str))
-
-    # Between subjects: every person counts once (their mean), so a person with
-    # many measurements doesn't weigh more. std = how much the persons differ
-    print("\nBetween subjects (mean and std of the per-subject means):")
-    print(subject_mean.agg(["mean", "std"]).round(2))
-
-    # --- Changes (first derivative) per Valsalva phase ---
-    # Pearson r between the change per second of measurement and model, in each phase
-    print("\nCorrelation of the changes (first derivative) per Valsalva phase:")
-    print(phase_table.round(2).to_string())
-    print("\nOver all subjects:")
-    print(phase_table.agg(["mean", "std"]).round(2).to_string())
 
     plot_distributions(curves)
 
