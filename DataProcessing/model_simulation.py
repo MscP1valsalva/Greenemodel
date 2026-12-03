@@ -507,7 +507,7 @@ ejection_end_event.direction = +1 # PA - Pv goes from negative to positive when 
 # ======================================================================
 # Peripheral resistance (NEUROCONTROL: constant, no reflex on RR)
 # ======================================================================                # RR. CHANGED FROM [G]: 8550 -> 8550*0.2 #? but why?
-RR = 1470 #TODO
+RR = 1344 #TODO
 RG = Rb + (R2*RR/(RR + R2))         # [G] eqn 16. Constant now that RR is constant
 
 # ======================================================================
@@ -794,8 +794,10 @@ if __name__ == "__main__":
         plt.xlabel("Time (s)")
         plt.ylabel(ylabel)
         plt.grid(True, color="#e1e0d9")
+        plt.xlim(40, 120)
     plt.tight_layout(rect=[0, 0, 1, 0.93])
     plt.figlegend(handles=phase_handles, loc="upper center", ncol=4)
+    plt.savefig("states_x1-x4.png", dpi=300)
 
     # --------- Ventricular and aortic pressure ---------
     plt.figure(figsize=(10, 6))

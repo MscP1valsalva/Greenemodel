@@ -122,7 +122,7 @@ def plot_distributions(curves, figsize=(7, 10)):
         ax.set_xlabel("")
 
     # The x-axis is shared, so setting it on one plot sets it on all three
-    axes[0].set_xlim(25, 125)
+    axes[0].set_xlim(40, 120)
 
     # One legend for the whole figure, above the top plot (like plot_subject).
     # seaborn doesn't give its band and median line a label for the legend,
