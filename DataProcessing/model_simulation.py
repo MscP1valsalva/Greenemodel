@@ -507,7 +507,7 @@ ejection_end_event.direction = +1 # PA - Pv goes from negative to positive when 
 # ======================================================================
 # Peripheral resistance (NEUROCONTROL: constant, no reflex on RR)
 # ======================================================================                # RR. CHANGED FROM [G]: 8550 -> 8550*0.2 #? but why?
-RR = 1344 #TODO
+RR = 1470 #TODO
 RG = Rb + (R2*RR/(RR + R2))         # [G] eqn 16. Constant now that RR is constant
 
 # ======================================================================
