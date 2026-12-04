@@ -478,14 +478,12 @@ CL = 0.0024841  #TODO
 R1 = 90.107  #TODO
 CR = 0.0005696  #TODO
 R2 = 17.202  #TODO
-RL = 1613.0 #TODO
 Rb = 55.406  #TODO
 L  = 6.5287  #TODO
 R_cor = 18054.0 #TODO 
 R_car = 4596.4 #TODO
 S_L = R_cor*R_car + R1*R_car + R1*R_cor              # ITP: proximal block, valve closed ([G]'s (R1+RL), times R_cor+R_car)
 S_T = R1*R_cor*R_car + Ra*R_cor*R_car + Ra*R1*R_car + Ra*R1*R_cor   # ITP: proximal block, valve open ([G]'s RT, times R_cor+R_car)
-RT = R1* Ra + R1*RL + Ra*RL   # total resistance, mmHg*s/l
 h0, h1, h2 = 0.234, 147.0, 106000.0
 # ======================================================================
 # Active elastance ([G] eqns 17, 20-29) - the ventricle during systole
