@@ -158,7 +158,7 @@ def ITP(t_global):
     breathing_frequency = 14/60     # Normal breathing frequency is 14 breaths per minute -> here calculated to seconds (Hz)
     breathing_ITP_offset = -5     # Offset of -5, because this is the mean ITP during breathing (between -4mmHg (exsp.) and -6mmHg (insp.))
     breathing_cos =  np.where((t_global>=start_time_VM-3)&(t_global<=end_time_VM),0,breathing_ITP_offset + np.cos(2*np.pi * breathing_frequency * t_global))       # Cosinus wave, that represents normal breathing. 0 during VM
-    deep_inhale = np.where((t_global>=start_time_VM-3)&(t_global<=start_time_VM),-20,0) # Adding a -20 mmHg pressure during the 3 seconds before the VM, to represent a deep inhale before the strain
+    deep_inhale = np.where((t_global>=start_time_VM-3)&(t_global<=start_time_VM),-6,0) # Adding a -20 mmHg pressure during the 3 seconds before the VM, to represent a deep inhale before the strain
     return u + breathing_cos + deep_inhale
 
 def Pv(t_global,Vv):
@@ -188,14 +188,14 @@ def Pv(t_global,Vv):
 
 def A1(Ved):
     """ [G] eqn 20. Example: A1(0.14) -> 10.59 """
-    if Ved <= 0.11587: #TODO 
+    if Ved <= 0.13967: #TODO 
         return 2.1e-3*Ved**2 - 0.2338*Ved + 10.6
     else:
         return -1.0133e-3*Ved**2 - 0.0626*Ved + 10.6
 def A2(Ved): return 150.0                                   # [G] eqn 21
 def A3(Ved):
     """ [G] eqn 22. Example: A3(0.14) -> 10.17 """
-    if Ved <= 0.11587: #TODO
+    if Ved <= 0.13967: #TODO
         return 2.8e-3*Ved**2 - 0.3*Ved + 10.2
     else:
         return 6.476e-4*Ved**2 - 0.1816*Ved + 10.2
@@ -456,33 +456,33 @@ def store(sol, phase, cycle_offset):
     record_Pv.append(pv_values)
     record_PA.append(pa_values)
 
-k_VM = 0.38629  #TODO
-R_ven   = 84.855  #TODO
-A_reb   = 1.7149  #TODO
-tau_reb = 10.228  #TODO
-x4_mean_prev = 0.014255  #TODO
+k_VM = 0.39915  #TODO
+R_ven   = 64.733  #TODO
+A_reb   = 1.9677  #TODO
+tau_reb = 10.275  #TODO
+x4_mean_prev = 0.019501  #TODO
 
 # ======================================================================
 # Heart parameters ([G] eqn 31) and the Valsalva manoeuvre
 # ======================================================================
-Rm  = 7.6726  #TODO
-PAS_L= 1.3026  #TODO 
+Rm  = 6.8787  #TODO
+PAS_L= 1.8  #TODO 
 start_time_VM = 60
-end_time_VM = start_time_VM + 15 #TODO Only change between 14-16
-Ra = 4.6127  #TODO 
-Fix_factor_passive = 0.0042992  #TODO
+end_time_VM = start_time_VM + 15.34 #TODO Only change between 14-16
+Ra = 4.1682  #TODO 
+Fix_factor_passive = 0.0051154  #TODO
 # ======================================================================
 # Arterial-load parameters ([G] eqn 32, circuit in [G] Fig. 2)
 # ======================================================================
-CL = 0.0020229  #TODO
-R1 = 70.437  #TODO
-CR = 0.00050421  #TODO
-R2 = 23.842  #TODO
-RL = 12640.0 * 0.2 #TODO
-Rb = 68.137  #TODO
-L  = 5.986  #TODO
-R_cor = 32292 #TODO 
-R_car = 1887.8 #TODO
+CL = 0.0024841  #TODO
+R1 = 90.107  #TODO
+CR = 0.0005696  #TODO
+R2 = 17.202  #TODO
+RL = 1613.0 #TODO
+Rb = 55.406  #TODO
+L  = 6.5287  #TODO
+R_cor = 18054.0 #TODO 
+R_car = 4596.4 #TODO
 S_L = R_cor*R_car + R1*R_car + R1*R_cor              # ITP: proximal block, valve closed ([G]'s (R1+RL), times R_cor+R_car)
 S_T = R1*R_cor*R_car + Ra*R_cor*R_car + Ra*R1*R_car + Ra*R1*R_cor   # ITP: proximal block, valve open ([G]'s RT, times R_cor+R_car)
 RT = R1* Ra + R1*RL + Ra*RL   # total resistance, mmHg*s/l
@@ -490,10 +490,10 @@ h0, h1, h2 = 0.234, 147.0, 106000.0
 # ======================================================================
 # Active elastance ([G] eqns 17, 20-29) - the ventricle during systole
 # ======================================================================
-D = -212.99  #TODO
-scale_A = 16.916  #TODO
-scale_B = 0.25065  #TODO
-scale_C = 5.3187  #TODO
+D = -162.59  #TODO
+scale_A = 13.535  #TODO
+scale_B = 0.25992  #TODO
+scale_C = 5.3285  #TODO
 
 # ======================================================================
 # The events for the sovle IVP of the four phases ([G] eqns 3-14)
@@ -507,18 +507,18 @@ ejection_end_event.direction = +1 # PA - Pv goes from negative to positive when 
 # ======================================================================
 # Peripheral resistance (NEUROCONTROL: constant, no reflex on RR)
 # ======================================================================                # RR. CHANGED FROM [G]: 8550 -> 8550*0.2 #? but why?
-RR = 1344 #TODO
+RR = 1211.8 #TODO
 RG = Rb + (R2*RR/(RR + R2))         # [G] eqn 16. Constant now that RR is constant
 
 # ======================================================================
 # NEUROCONTROL parameters ([K], resting values from Ogoh 2003)
 # ======================================================================
-HR_rest_nc  = 75.761  #TODO
-HR_range_nc = 32.396  #TODO
-G_max_nc    = -1.0808  #TODO
+HR_rest_nc  = 78.145  #TODO
+HR_range_nc = 29.067  #TODO
+G_max_nc    = -1.5559  #TODO
 HR_max_nc   = HR_rest_nc + HR_range_nc/2     # highest HR (low pressure), 77 bpm
 HR_min_nc   = HR_rest_nc - HR_range_nc/2     # lowest HR (high pressure), 51 bpm
-k_nc        = -2.9986*G_max_nc/HR_range_nc #TODO the steepness constant
+k_nc        = -2.9007*G_max_nc/HR_range_nc #TODO the steepness constant
 D_HR_nc     = 2           # HR DELAY: pure delay between the RB pressure and the heart rate, s
 t_close_nc  = 6.1              # s: open loop before this time, closed loop after (strain starts at start_time_VM)
 n_setpoint_nc = 5               # number of beats averaged to find P_c
@@ -570,8 +570,8 @@ for i in range(n_beats): # one heart beat per loop
     # First beat: a state taken from the end of an earlier run, so the model starts
     # close to a steady beat. Later beats: start where the last filling ended.
     if i == 0:
-        x0 = [83.4146, 0.12793, 87.49025, 0.02377] #TODO 
-        Ved = 0.12793
+        x0 = [61.3008, 0.111499, 74.9312, 0.0577572] #TODO 
+        Ved = 0.111499
     else:
          x0 = [sol_filling.y[0,-1], sol_filling.y[1,-1], sol_filling.y[2,-1], sol_filling.y[3,-1]]  # final state of filling phase
 
@@ -677,7 +677,7 @@ for i in range(n_beats): # one heart beat per loop
         HR_needed = t_end - 6
         for j in range(len(record_HR_target) -1, -1, -1):
             if t_close_nc <= record_meanPB_time[j] <= HR_needed:          # RR FIX: only closed-loop beats, at least 6 s old
-                RR = 700 + RR_neurocontrol(record_Ved[j], record_Ves[j+1], record_HR_target[j], P_c_nc) #TODO Constant part 
+                RR = 166.72 + RR_neurocontrol(record_Ved[j], record_Ves[j+1], record_HR_target[j], P_c_nc) #TODO Constant part 
                 break
   #print(f"NEUROCONTROL: mean P_RB = {meanPB:.1f} mmHg -> next T = {T_beat:.3f} s ({HR_next:.1f} bpm)")
 
@@ -698,6 +698,18 @@ if __name__ == "__main__":
                     "relaxation": "Isovolumic relaxation", "filling": "Filling"}
     phase_handles = [plt.Line2D([0], [0], color=PHASE_COLORS[p], lw=2, label=PHASE_LABELS[p]) for p in PHASE_COLORS]
 
+    # Valsalva phases I-IV, the same bands as in the validation plots
+    from model_validation import valsalva_phases
+    vm_phases = valsalva_phases(start_time_VM)
+
+    def draw_vm_phases(ax, labels=True):
+        """One lightly coloured band per Valsalva phase, with I-IV written at the top"""
+        for i, (label, start, end) in enumerate(vm_phases):
+            ax.axvspan(start, end, color=f"C{i + 2}", alpha=0.15, linewidth=0)
+            if labels:
+                ax.text((start + end) / 2, 0.97, label, transform=ax.get_xaxis_transform(),
+                        ha="center", va="top", fontweight="bold")
+
     t_all  = np.concatenate(record_t)
     pa_all = np.concatenate(record_PA)
     pb_all = np.concatenate(record_PB)
@@ -711,7 +723,7 @@ if __name__ == "__main__":
     plt.subplot(4, 1, 1)
     plt.plot(t_all, pa_all, lw=0.5, label="PA (aortic root)")
     plt.plot(t_all, pb_all, lw=0.5, label="PB (after Rb, RB input)")
-    plt.axvspan(start_time_VM, end_time_VM, color="grey", alpha=0.2, lw=0)
+    draw_vm_phases(plt.gca())
     plt.ylabel("Pressure [mmHg]")
     plt.legend(loc="upper right", fontsize=8)
     plt.title("NEUROCONTROL: RB pressure -> logistic curve -> heart period")
@@ -721,7 +733,7 @@ if __name__ == "__main__":
     plt.plot(beat_start, meanPB_all, ".-")
     plt.axhline(P_c_nc, color="grey", ls=":", label=f"set point P_c = {P_c_nc:.1f} mmHg")
     plt.axvline(t_close_nc, color="k", ls="--", lw=0.8, label="loop closed")
-    plt.axvspan(start_time_VM, end_time_VM, color="grey", alpha=0.2, lw=0)
+    draw_vm_phases(plt.gca(), labels=False)
     plt.ylabel("mean PB [mmHg]")
     plt.legend(loc="lower left", fontsize=8)
     plt.grid(alpha=0.3)
@@ -730,14 +742,14 @@ if __name__ == "__main__":
     plt.plot(beat_start, 60/T_beats, ".-", color="purple")
     plt.axhline(HR_rest_nc, color="grey", ls=":", label="resting HR")
     plt.axvline(t_close_nc, color="k", ls="--", lw=0.8)
-    plt.axvspan(start_time_VM, end_time_VM, color="grey", alpha=0.2, lw=0)
+    draw_vm_phases(plt.gca(), labels=False)
     plt.ylabel("Heart rate [bpm]")
     plt.legend(loc="lower left", fontsize=8)
     plt.grid(alpha=0.3)
 
     plt.subplot(4, 1, 4)
     plt.step(beat_start, record_PAS, where="post", color="k")
-    plt.axvspan(start_time_VM, end_time_VM, color="grey", alpha=0.2, lw=0)
+    draw_vm_phases(plt.gca(), labels=False)
     plt.ylabel("PAS [mmHg]")
     plt.xlabel("Time [s]")
     plt.grid(alpha=0.3)
@@ -771,7 +783,7 @@ if __name__ == "__main__":
                   labels=["t1 contraction", "t2 ejection", "t3 relaxation", "t_fill = T - t1 - t2 - t3"])
     plt.plot(beat_start, T_beats, "k.-", lw=1, label="T (set by NEUROCONTROL)")
     plt.axvline(t_close_nc, color="k", ls="--", lw=0.8)
-    plt.axvspan(start_time_VM, end_time_VM, color="grey", alpha=0.2, lw=0)
+    draw_vm_phases(plt.gca())
     plt.xlabel("Time [s]")
     plt.ylabel("Duration [s]")
     plt.title("Heart period split into the four phases")
@@ -785,17 +797,19 @@ if __name__ == "__main__":
                "x3: pressure across $C_L$ (ascending aorta)", "x4: flow through $L$"]
     ylabels = ["Pressure (mmHg)", "Volume (L)", "Pressure (mmHg)", "Flow (L/s)"]
     data    = [record_x1, record_x2, record_x3, record_x4]
-    plt.figure(figsize=(10, 6))
-    for n, (title, ylabel, values) in enumerate(zip(titles, ylabels, data)):
-        plt.subplot(2, 2, n + 1)
+    fig, axes = plt.subplots(4, 1, sharex=True, figsize=(9, 11))
+    for n, (ax, title, ylabel, values) in enumerate(zip(axes, titles, ylabels, data)):
         for t, y, phase in zip(t_segments, values, record_phase):
-            plt.plot(t, y, color=PHASE_COLORS[phase], lw=1)
-        plt.title(title)
-        plt.xlabel("Time (s)")
-        plt.ylabel(ylabel)
-        plt.grid(True, color="#e1e0d9")
-        plt.xlim(40, 120)
-    plt.tight_layout(rect=[0, 0, 1, 0.93])
+            ax.plot(t, y, color=PHASE_COLORS[phase], lw=1)
+        draw_vm_phases(ax, labels=(n == 0))     # I-IV only on the top plot
+        ax.set_title(title)
+        ax.set_ylabel(ylabel)
+        #ax.grid(True, color="#e1e0d9")
+    for ax in axes[:-1]:
+        ax.tick_params(axis="x", bottom=False, labelbottom=False)   # only the bottom plot has the time axis
+    axes[-1].set_xlabel("Time (s)")
+    axes[0].set_xlim(40, 120)                   # shared, so this sets all four
+    plt.tight_layout(rect=[0, 0, 1, 0.96])      # a little less room for the legend, the figure is taller
     plt.figlegend(handles=phase_handles, loc="upper center", ncol=4)
     plt.savefig("states_x1-x4.png", dpi=300)
 
@@ -805,6 +819,7 @@ if __name__ == "__main__":
         plt.plot(t, pa_values, "r--", lw=1.5, zorder=3)
         plt.plot(t, pv_values, color=PHASE_COLORS[phase], lw=1)
     plt.step(record_beat_start, record_PAS, where="post", color="k", lw=1.5, zorder=2)
+    draw_vm_phases(plt.gca())
     plt.title("Ventricular and aortic pressure")
     plt.xlabel("Time (s)")
     plt.ylabel("Pressure [mmHg]")
@@ -829,6 +844,7 @@ if __name__ == "__main__":
     plt.figure(figsize=(10, 6))
     for t, pb, phase in zip(t_segments, record_PB, record_phase):
         plt.plot(t, pb, color=PHASE_COLORS[phase])
+    draw_vm_phases(plt.gca())
     plt.title("Pressure after Rb (RB input)")
     plt.xlabel("Time [s]")
     plt.ylabel("P [mmHg]")
@@ -839,6 +855,7 @@ if __name__ == "__main__":
     plt.figure(figsize=(10, 6))
     for t, itp, phase in zip(t_segments, record_ITP, record_phase):
         plt.plot(t, itp, color=PHASE_COLORS[phase])
+    draw_vm_phases(plt.gca())
     plt.title("Intrathoracic pressure (ITP)")
     plt.xlabel("Time [s]")
     plt.ylabel("ITP [mmHg]")

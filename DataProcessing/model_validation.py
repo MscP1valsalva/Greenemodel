@@ -117,9 +117,11 @@ def plot_distributions(curves, figsize=(7, 10)):
         axes[0].text((start + end) / 2, 0.97, label, transform=axes[0].get_xaxis_transform(),
                      ha="center", va="top", fontweight="bold")
 
-    # Only the bottom plot needs the time label, because the x-axis is shared
+    # Only the bottom plot needs the time axis, because the x-axis is shared.
+    # seaborn turns the ticks back on for every plot, so hide them here
     for ax in axes[:-1]:
         ax.set_xlabel("")
+        ax.tick_params(axis="x", bottom=False, labelbottom=False)
 
     # The x-axis is shared, so setting it on one plot sets it on all three
     axes[0].set_xlim(40, 120)
@@ -497,7 +499,7 @@ def per_subject(table):
 VM_START = 60
 
 # Typical length of each phase [s] for a 15 s strain (I + II = the strain)
-PHASE_DURATIONS = {"I": 3, "II": 13, "III": 2, "IV": 30}
+PHASE_DURATIONS = {"I": 3, "II": 11.5, "III": 2, "IV": 30}
 
 # Number of beats MAP, HR and PP are averaged over before their derivative is
 # taken in phase_correlation (the plots use BEAT_WINDOW from preprocessing.py)
