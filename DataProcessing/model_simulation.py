@@ -158,7 +158,7 @@ def ITP(t_global):
     breathing_frequency = 14/60     # Normal breathing frequency is 14 breaths per minute -> here calculated to seconds (Hz)
     breathing_ITP_offset = -5     # Offset of -5, because this is the mean ITP during breathing (between -4mmHg (exsp.) and -6mmHg (insp.))
     breathing_cos =  np.where((t_global>=start_time_VM-3)&(t_global<=end_time_VM),0,breathing_ITP_offset + np.cos(2*np.pi * breathing_frequency * t_global))       # Cosinus wave, that represents normal breathing. 0 during VM
-    deep_inhale = np.where((t_global>=start_time_VM-3)&(t_global<=start_time_VM),-6,0) # Adding a -20 mmHg pressure during the 3 seconds before the VM, to represent a deep inhale before the strain
+    deep_inhale = np.where((t_global>=start_time_VM-3)&(t_global<=start_time_VM),-9,0) # Adding a -20 mmHg pressure during the 3 seconds before the VM, to represent a deep inhale before the strain
     return u + breathing_cos + deep_inhale
 
 def Pv(t_global,Vv):
@@ -458,28 +458,28 @@ def store(sol, phase, cycle_offset):
 
 k_VM = 0.39915  #TODO
 R_ven   = 64.733  #TODO
-A_reb   = 1.9677  #TODO
+A_reb   = 1.8  #TODO
 tau_reb = 10.275  #TODO
 x4_mean_prev = 0.019501  #TODO
 
 # ======================================================================
 # Heart parameters ([G] eqn 31) and the Valsalva manoeuvre
 # ======================================================================
-Rm  = 6.8787  #TODO
+Rm  = 6.88 #6.8787  #TODO
 PAS_L= 1.8  #TODO 
 start_time_VM = 60
 end_time_VM = start_time_VM + 15.34 #TODO Only change between 14-16
-Ra = 4.1682  #TODO 
-Fix_factor_passive = 0.0051154  #TODO
+Ra = 4.17 #4.1682  #TODO 
+Fix_factor_passive = 0.005 #0.0051154  #TODO
 # ======================================================================
 # Arterial-load parameters ([G] eqn 32, circuit in [G] Fig. 2)
 # ======================================================================
-CL = 0.0024841  #TODO
-R1 = 90.107  #TODO
-CR = 0.0005696  #TODO
-R2 = 17.202  #TODO
-Rb = 55.406  #TODO
-L  = 6.5287  #TODO
+CL = 2.48*10**-3 #0.0024841  #TODO
+R1 = 90.11 #90.107  #TODO
+CR = 0.57 * 10**-3 #0.0005696  #TODO
+R2 = 17.2 #17.202  #TODO
+Rb = 55.41 #55.406  #TODO
+L  = 6.53 #6.5287  #TODO
 R_cor = 18054.0 #TODO 
 R_car = 4596.4 #TODO
 S_L = R_cor*R_car + R1*R_car + R1*R_cor              # ITP: proximal block, valve closed ([G]'s (R1+RL), times R_cor+R_car)
@@ -489,9 +489,9 @@ h0, h1, h2 = 0.234, 147.0, 106000.0
 # Active elastance ([G] eqns 17, 20-29) - the ventricle during systole
 # ======================================================================
 D = -162.59  #TODO
-scale_A = 13.535  #TODO
-scale_B = 0.25992  #TODO
-scale_C = 5.3285  #TODO
+scale_A = 13.54 #13.535  #TODO
+scale_B = 0.26 #0.25992  #TODO
+scale_C = 5.33 #5.3285  #TODO
 
 # ======================================================================
 # The events for the sovle IVP of the four phases ([G] eqns 3-14)
@@ -715,6 +715,15 @@ if __name__ == "__main__":
     T_beats    = np.array(record_T_beat)
     meanPB_all = np.array(record_meanPB)
 
+    plt.rcParams.update({
+        "font.size": 13,
+        "axes.labelsize": 13,
+        "axes.titlesize": 13,
+        "xtick.labelsize": 13,
+        "ytick.labelsize": 13,
+        "legend.fontsize": 13
+    })
+
     # --------- NEUROCONTROL overview: pressure, mean RB pressure, heart rate, PAS ---------
     plt.figure(figsize=(9, 9))
 
@@ -760,18 +769,18 @@ if __name__ == "__main__":
     closed = beat_start[:-1] + T_beats[:-1] >= t_close_nc
     plt.figure(figsize=(7, 5))
     plt.plot(P_axis, HR_neurocontrol(P_axis), "k", lw=2, label="logistic carotid-HR curve")
-    plt.plot(meanPB_all[:-1][closed], 60/T_beats[1:][closed], "o", color="purple", ms=4,
-             label="simulated beats (P of beat n, HR of beat n+1)")
-    plt.plot(P_c_nc, HR_rest_nc, "s", color="green", ms=7, label="set point")
-    plt.plot(P_c_nc - 2/k_nc, HR_neurocontrol(P_c_nc - 2/k_nc), "v", color="red", ms=8, label="threshold")
-    plt.plot(P_c_nc + 2/k_nc, HR_neurocontrol(P_c_nc + 2/k_nc), "^", color="blue", ms=8, label="saturation")
-    plt.xlabel("mean pressure at RB [mmHg]")
-    plt.ylabel("heart rate [bpm]")
-    plt.title("NEUROCONTROL: carotid-HR curve")
+    # plt.plot(meanPB_all[:-1][closed], 60/T_beats[1:][closed], "o", color="purple", ms=4,
+            #  label="simulated beats (P of beat n, HR of beat n+1)")
+    # plt.plot(P_c_nc, HR_rest_nc, "s", color="green", ms=7, label="set point")
+    # plt.plot(P_c_nc - 2/k_nc, HR_neurocontrol(P_c_nc - 2/k_nc), "v", color="red", ms=8, label="threshold")
+    # plt.plot(P_c_nc + 2/k_nc, HR_neurocontrol(P_c_nc + 2/k_nc), "^", color="blue", ms=8, label="saturation")
+    plt.xlabel("Carotid sinus pressure [mmHg]")
+    plt.ylabel("HR [bpm]")
+    plt.title("Carotid sinus pressure and HR relationship")
     plt.grid(alpha=0.3)
-    plt.legend(fontsize=8)
+    # plt.legend()
     plt.tight_layout()
-    plt.savefig("neurocontrol_curve.png", dpi=150)
+    plt.savefig("neurocontrol_curve.png", dpi=300)
 
     # --------- T = t1 + t2 + t3 + t_fill: length of each phase per beat (stacked) ---------
     plt.figure(figsize=(9, 4))
@@ -788,7 +797,7 @@ if __name__ == "__main__":
     plt.legend(loc="lower right", fontsize=8)
     plt.grid(alpha=0.3)
     plt.tight_layout()
-    plt.savefig("neurocontrol_durations.png", dpi=150)
+    plt.savefig("neurocontrol_durations.png", dpi=300)
 
     # --------- States x1-x4 ---------
     titles  = ["x1: pressure across $C_R$ (descending & abdominal aorta)", "x2: ventricular volume",
@@ -850,13 +859,26 @@ if __name__ == "__main__":
     print("Mean pressure after Rb: ", np.mean(pb_all), "mmHg")
 
     # --------- Intrathoracic pressure ---------
-    plt.figure(figsize=(10, 6))
-    for t, itp, phase in zip(t_segments, record_ITP, record_phase):
-        plt.plot(t, itp, color=PHASE_COLORS[phase])
+    plt.figure(figsize=(7, 5))
+    for i, (t, itp) in enumerate(zip(t_segments, record_ITP)):
+        plt.plot(
+            t, itp,
+            color="orange",
+            label="ITP" if i == 0 else None
+        )
+
     draw_vm_phases(plt.gca())
-    plt.title("Intrathoracic pressure (ITP)")
+
+    plt.step(beat_start, record_PAS, where="post",
+            color="green", label="$P_{AS,Total}$")
+
+    plt.title("Intrathoracic and atrial source pressure")
     plt.xlabel("Time [s]")
-    plt.ylabel("ITP [mmHg]")
+    plt.ylabel("Pressure [mmHg]")
+    plt.ylim(top=50)
     plt.grid(True)
+    plt.legend()
+    plt.savefig("ITP.png", dpi=300)
+
 
     plt.show()
