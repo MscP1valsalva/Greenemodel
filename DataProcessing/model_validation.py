@@ -25,6 +25,8 @@ Functions in this file:
     per_subject   - groups the measurements of each person (subj 2.1 ... 2.4 -> subj 2)
     valsalva_phases - start and end time of each Valsalva phase
     plot_subject  - plots the blood pressure, MAP, HR and PP of one subject against the model
+    plot_model_pressures - (a) the model aortic pressure (PA) over a few beats at rest,
+                           (b) the same pressure through the whole Valsalva manoeuvre
 
 Run this file directly to compare the model with all subjects, and then choose
 a subject to plot.
@@ -37,7 +39,7 @@ from matplotlib.lines import Line2D
 from matplotlib.patches import Patch
 
 from load_model import run_greene_model, sample
-from preprocessing import (DATA_DIR, load_data, read_vm_start, systolic_blood_peaks, choose_subject,
+from preprocessing import (DATA_DIR, data_files, load_data, read_vm_start, systolic_blood_peaks, choose_subject,
                            mean_artial_pressure, pulse_pressure, normal_beats, beat_averge, BEAT_WINDOW)
 
 def distribution(curves, key, ylabel, ax):
@@ -71,9 +73,10 @@ def distribution(curves, key, ylabel, ax):
     return data         # the samples of all subjects, the band is computed from these
 
 
-def plot_distributions(curves, figsize=(7, 10)):
+def plot_distributions(curves, fontsize=13, figsize=(7, 10)):
     """
         curves : the curves of each subject, from compare_all_subjects \n
+        fontsize : size of all the text in the figure (the same as plot_model_pressures) \n
 
         Shows the distribution of MAP, heart rate and pulse pressure over all
         subjects in one figure, one curve per row, with the same time axis,
@@ -82,8 +85,7 @@ def plot_distributions(curves, figsize=(7, 10)):
     """
     # (measurement key, model key, y-axis label) for each row
     panels = [("map_measurement", "map_model", "MAP [mmHg]"),
-              ("hr_measurement", "hr_model", "HR [bpm]"),
-              ("pp_measurement", "pp_model", "PP [mmHg]")]
+              ("hr_measurement", "hr_model", "HR [bpm]")]
 
     # The model is the same for every subject, only cut to the length of each
     # recording. Take it from the longest recording, so it covers the whole time axis
@@ -93,8 +95,11 @@ def plot_distributions(curves, figsize=(7, 10)):
     phases = valsalva_phases(VM_START)
 
     fig, axes = plt.subplots(len(panels), 1, sharex=True, figsize=figsize)
-    for ax, (key, model_key, ylabel) in zip(axes, panels):
+    for i, (ax, (key, model_key, ylabel)) in enumerate(zip(axes, panels)):
         data = distribution(curves, key, ylabel, ax=ax)                  # bands + median
+        ax.set_title(f"({'abcdefgh'[i]})", fontsize=fontsize, fontweight="bold")   # (a), (b), ... above each plot
+        ax.set_ylabel(ylabel, fontsize=fontsize)
+        ax.tick_params(labelsize=fontsize)
         ax.plot(longest["t"], longest[model_key], color="tab:red", lw=1.5, label="Model")
 
         # How many model samples lie inside the 16-84 percentile band.
@@ -115,13 +120,14 @@ def plot_distributions(curves, figsize=(7, 10)):
     # get_xaxis_transform(): x in seconds, y from 0 (bottom) to 1 (top)
     for label, start, end in phases:
         axes[0].text((start + end) / 2, 0.97, label, transform=axes[0].get_xaxis_transform(),
-                     ha="center", va="top", fontweight="bold")
+                     ha="center", va="top", fontsize=fontsize, fontweight="bold")
 
     # Only the bottom plot needs the time axis, because the x-axis is shared.
     # seaborn turns the ticks back on for every plot, so hide them here
     for ax in axes[:-1]:
         ax.set_xlabel("")
         ax.tick_params(axis="x", bottom=False, labelbottom=False)
+    axes[-1].set_xlabel("Time [s]", fontsize=fontsize)
 
     # The x-axis is shared, so setting it on one plot sets it on all three
     axes[0].set_xlim(40, 120)
@@ -133,7 +139,8 @@ def plot_distributions(curves, figsize=(7, 10)):
     handles = [Line2D([0], [0], color="C0", lw=1.5),
                Patch(color="C0", alpha=0.2)] + handles
     labels = ["Measurements mean", "Measurements 1 SD"] + labels
-    fig.legend(handles, labels, loc="upper center", ncol=len(labels), frameon=False)
+    fig.legend(handles, labels, loc="upper center", ncol=len(labels), fontsize=fontsize, frameon=False,
+               handlelength=1.2, handletextpad=0.5, columnspacing=0.8)   # tighter, so the larger text fits
 
     # Make the plots not overlap, and leave room at the top for the legend
     fig.tight_layout(rect=[0, 0, 1, 0.96])
@@ -363,7 +370,7 @@ def compare_all_subjects(pa_model, fs, adc_finapres, beat_start, T_beat):
     phase_results = []    # the same, for the correlations per Valsalva phase
     curves = {}     # the curves of each subject, for plotting
 
-    for file in sorted(DATA_DIR.glob("*_Export.xls")):
+    for file in data_files():
         # Short name used as the row label and the key in curves.
         # rsplit cuts the name at the last dot: "subj 2.1.0211_Export" -> "subj 2.1"
         name = file.stem.rsplit(".", 1)[0]
@@ -499,7 +506,7 @@ def per_subject(table):
 VM_START = 60
 
 # Typical length of each phase [s] for a 15 s strain (I + II = the strain)
-PHASE_DURATIONS = {"I": 3, "II": 11.5, "III": 2, "IV": 30}
+PHASE_DURATIONS = {"I": 3, "II": 12, "III": 2, "IV": 30}
 
 # Number of beats MAP, HR and PP are averaged over before their derivative is
 # taken in phase_correlation (the plots use BEAT_WINDOW from preprocessing.py)
@@ -522,7 +529,7 @@ def valsalva_phases(start, durations=PHASE_DURATIONS):
     return phases
 
 
-def plot_subject(c, vm_start=VM_START, fontsize=15, figsize=(7, 13)):
+def plot_subject(c, vm_start=VM_START, fontsize=13, figsize=(7, 13)):
     """
         c : the curves of this subject, e.g. curves["subj 2.1"] from compare_all_subjects \n
         vm_start : time [s] where the strain starts, used to draw the Valsalva phases \n
@@ -543,26 +550,27 @@ def plot_subject(c, vm_start=VM_START, fontsize=15, figsize=(7, 13)):
     fig, (ax1, ax2, ax3, ax4) = plt.subplots(4, 1, sharex=True, figsize=figsize)
     linewidth = 0.5
     linewidth_bottom = 2
-    ax1.set_xlim((50, 100))
+    ax1.set_xlim((40, 120))
     phases = valsalva_phases(vm_start) 
 
-    ax1.plot(c["t"], c["bp"], linewidth=linewidth, label="Measurement")
-    ax1.plot(c["t"], c["pa"], linewidth=linewidth, label="Model")
+    #ax1.plot(c["t"], c["bp"], linewidth=linewidth, label="Measurement")
+    ax1.plot(c["t"], c["pa"], linewidth=linewidth, label="Model", color="tab:red")
     ax1.set_ylabel("BP [mmHg]", fontsize=fontsize)
     ax1.set_title("(a)", fontsize=fontsize)
 
-    ax2.plot(c["t"], c["map_measurement"], linewidth=linewidth_bottom)
-    ax2.plot(c["t"], c["map_model"], linewidth=linewidth_bottom)
+    #ax2.plot(c["t"], c["map_measurement"], linewidth=linewidth_bottom)
+    ax2.plot(c["t"], c["map_model"], linewidth=linewidth_bottom, color="tab:red")
     ax2.set_ylabel("MAP [mmHg]", fontsize=fontsize)
     ax2.set_title("(b)", fontsize=fontsize)
 
-    ax3.plot(c["t"], c["hr_measurement"], linewidth=linewidth_bottom)
-    ax3.plot(c["t"], c["hr_model"], linewidth=linewidth_bottom)
+    #ax3.plot(c["t"], c["hr_measurement"], linewidth=linewidth_bottom)
+    ax3.plot(c["t"], c["hr_model"], linewidth=linewidth_bottom, color="tab:red")
     ax3.set_ylabel("HR [bpm]", fontsize=fontsize)
+    ax3.set_ylim((40, 140))
     ax3.set_title("(c)", fontsize=fontsize)
 
-    ax4.plot(c["t"], c["pp_measurement"], linewidth=linewidth_bottom)
-    ax4.plot(c["t"], c["pp_model"], linewidth=linewidth_bottom)
+    #ax4.plot(c["t"], c["pp_measurement"], linewidth=linewidth_bottom)
+    ax4.plot(c["t"], c["pp_model"], linewidth=linewidth_bottom, color="tab:red")
     ax4.set_ylabel("PP [mmHg]", fontsize=fontsize)
     ax4.set_xlabel("Time [s]", fontsize=fontsize)
     ax4.set_title("(d)", fontsize=fontsize)
@@ -571,8 +579,8 @@ def plot_subject(c, vm_start=VM_START, fontsize=15, figsize=(7, 13)):
         # Grey areas where valid is False (~ means "not"): the samples left out.
         # transform=get_xaxis_transform() makes the grey area go from the bottom
         # (0) to the top (1) of each plot, whatever the y-values are
-        ax.fill_between(c["t"], 0, 1, where=~c["valid"], color="r", alpha=0.3,
-                        transform=ax.get_xaxis_transform(), label="Calibration")
+        #ax.fill_between(c["t"], 0, 1, where=~c["valid"], color="r", alpha=0.3,
+                       # transform=ax.get_xaxis_transform(), label="Calibration")
 
         # One lightly coloured band per Valsalva phase, full height of the plot
         for i, (label, start, end) in enumerate(phases):
@@ -606,6 +614,81 @@ def plot_subject(c, vm_start=VM_START, fontsize=15, figsize=(7, 13)):
     
 
 
+def plot_model_pressures(t, pa, fs, beat_start, vm_start=VM_START, n_show=2,
+                         fontsize=13, figsize=(7, 10)):
+    """
+        t : time axis of the sampled model [s] (from sample()) \n
+        pa : aortic root pressure of the model [mmHg], sampled on t \n
+        fs : sampling frequency [Hz] \n
+        beat_start : start time of each model beat [s] (from run_greene_model) \n
+        vm_start : time [s] where the strain starts \n
+        n_show : number of beats in plot (a) \n
+        fontsize : size of all the text in the figure \n
+        figsize : (width, height) of the figure [inches] \n
+
+        Two plots above each other, the model only:
+        (a): the aortic pressure (PA) of the model over n_show beats at rest, the
+             last beats that end before the deep inhale (3 s before the strain).
+             The time axis starts at the first of these beats.
+        (b): the aortic pressure (PA) through the whole Valsalva manoeuvre, with the
+             Valsalva phases. The beats shown in (a) are shaded grey.
+    """
+    fig, (ax1, ax2) = plt.subplots(2, 1, figsize=figsize)
+    linewidth = 0.5
+    linewidth_bottom = 2
+    phases = valsalva_phases(vm_start)
+
+    # --- (a) A few beats at rest ---
+    # The last beat that ends 5 s before the strain, and the n_show - 1 beats before it.
+    # 5 s, because the deep inhale starts 3 s before the strain (ITP in model_simulation.py)
+    beat_end = beat_start[1:]                                  # each beat ends where the next starts
+    last = np.where(beat_end <= vm_start - 5)[0][-1]
+    t0, t1 = beat_start[last - n_show + 1], beat_end[last]
+    shown = (t >= t0) & (t <= t1)
+
+    ax1.plot(t[shown] - t0, pa[shown], linewidth=linewidth_bottom, color="tab:red", label="Aortic pressure (PA)")
+    ax1.set_xlim(0, t1 - t0)
+    ax1.set_ylabel("BP [mmHg]", fontsize=fontsize)
+    ax1.set_xlabel("Time [s]", fontsize=fontsize)
+    ax1.set_title("(a)", fontsize=fontsize, fontweight="bold")
+
+    # --- (b) The whole Valsalva manoeuvre ---
+    ax2.plot(t, pa, linewidth=linewidth, color="tab:red")
+    ax2.set_xlim((40, 120))
+    ax2.set_ylabel("BP [mmHg]", fontsize=fontsize)
+    ax2.set_xlabel("Time [s]", fontsize=fontsize)
+    ax2.set_title("(b)", fontsize=fontsize, fontweight="bold")
+
+    # One lightly coloured band per Valsalva phase (the same colours as in plot_subject),
+    # with I, II, III, IV centred in each band near the top
+    for i, (label, start, end) in enumerate(phases):
+        ax2.axvspan(start, end, color=f"C{i + 2}", alpha=0.15, linewidth=0)
+        ax2.text((start + end) / 2, 0.97, label, transform=ax2.get_xaxis_transform(),
+                 ha="center", va="top", fontsize=fontsize, fontweight="bold")
+
+    # The beats shown in (a), so you can see where they come from
+    ax2.axvspan(t0, t1, color="grey", alpha=0.3, linewidth=0)
+
+    for ax in (ax1, ax2):
+        ax.tick_params(labelsize=fontsize)
+
+    # One legend for the whole figure, above plot (a) (like plot_subject).
+    # The line in (b) has the same colour as in (a), so one entry is enough
+    handles, labels = ax1.get_legend_handles_labels()
+    legend = fig.legend(handles, labels, loc="upper center", ncol=len(labels),
+                        fontsize=fontsize, frameon=False)
+    for line in legend.get_lines():
+        line.set_linewidth(linewidth_bottom)
+
+    # Make the plots not overlap, and leave room at the top for the legend
+    fig.tight_layout(rect=[0, 0, 1, 0.95])
+
+    # Save before plt.show(), because after you close the window the figure is empty
+    fig.savefig("VM_model_pressures.png", dpi=300)
+    plt.show()
+
+
+
 """
 Run the file: the model is simulated once and compared with all subjects, and
 a table with the results is printed. Then you choose a subject in the terminal
@@ -621,8 +704,22 @@ if __name__ == "__main__":
     # The number of cycles is set in model_simulation.py.
     # The model is the same for every subject, so it only runs once
     print("Running the model...")
-    t_model, pa_model, _, beat_start, T_beat = run_greene_model()
-    _, pa_model = sample(t_model, pa_model, fs)       # same time steps as the measurement
+    t_model, pa_model, pb_model, beat_start, T_beat = run_greene_model()
+
+    # The model aortic pressure (PA) at rest, and through the whole Valsalva manoeuvre.
+    # Sampled at 1000 Hz for this figure only, so the sharp systolic peaks are
+    # not cut off (at 100 Hz they look jagged)
+    fs_figure = 1000
+    t_figure, pa_figure = sample(t_model, pa_model, fs_figure)
+    plot_model_pressures(t_figure, pa_figure, fs_figure, beat_start)
+
+    # Which model pressure is compared with the measurement (blood pressure, MAP and PP).
+    # "PA" = aortic root pressure, "PB" = pressure after Rb (what RB measures).
+    # The heart rate comes from T_beat, so it is the same for both
+    MODEL_PRESSURE = "PA"
+    p_model = pb_model if MODEL_PRESSURE == "PB" else pa_model
+    print(f"Comparing the measurements with {MODEL_PRESSURE}")
+    _, pa_model = sample(t_model, p_model, fs)       # same time steps as the measurement
     
     table, phase_table, curves = compare_all_subjects(pa_model, fs, adc_finapres, beat_start, T_beat)
 
