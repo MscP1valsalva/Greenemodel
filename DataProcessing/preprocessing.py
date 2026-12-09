@@ -3,7 +3,7 @@ preprocessing.py
 
 Loads and cleans the measurements in DataFolder, and finds the heartbeats.
 
-Each measurement file (*_Export.xls) contains these columns, sampled at 100 Hz in our experiment:
+Each measurement file (*_Export.xls, tab-separated, or *_Export.csv, comma-separated) contains these columns, sampled at 100 Hz in our experiment:
     Time   : time [s]
     ECG I  : ECG lead I [V]
     ECG II : ECG lead II [V]
@@ -46,18 +46,31 @@ DATA_DIR = Path(__file__).resolve().parent / "DataFolder" # this is just a way f
 # preprocessing.py and model_validation.py both use this, so change it only here
 BEAT_WINDOW = 3
 
+# The measurement files in DataFolder: the old *_Export.xls files and the newer *_Export.csv files
+DATA_PATTERNS = ("*_Export.xls", "*_Export.csv")
+
+
+def data_files(folder=DATA_DIR):
+    """
+        Returns every measurement file in folder (both .xls and .csv), sorted by name.
+        Used everywhere the code needs the list of subjects.
+    """
+    return sorted(f for pattern in DATA_PATTERNS for f in folder.glob(pattern))
+
 
 def load_data(file_name, fs):
     """
-        file_name : name of the file in DataFolder, e.g. "subj 1.1.0211_Export.xls" (string) \n
+        file_name : name of the file in DataFolder, e.g. "subj 1.1.0211_Export.xls"
+                    or "subj 1.1.0313_Export.csv" (string) \n
         fs : sampling frequency of the recording [Hz] (float) \n
 
-        Loads one measurement file and returns it as a pandas DataFrame: 
+        Loads one measurement file and returns it as a pandas DataFrame:
         Basically a matlab table (a table with one column per signal and one row per sample).
 
-        The file ends in .xls, but it is NOT a real Excel file: it is plain text
-        where the columns are separated by tabs. That is why it is read with
+        The .xls files are NOT real Excel files: they are plain text where the
+        columns are separated by tabs. That is why they are read with
         read_csv(sep="\t") and not read_excel. Looove data formatting (shout out Hans) :-)
+        The .csv files are plain text where the columns are separated by commas.
 
         One file can hold several recordings after each other. Each recording
         starts with its own header line ("Time  ECG I  ECG II ...") and its Time
@@ -67,14 +80,16 @@ def load_data(file_name, fs):
         signal with one continuous time axis. This can then be used to figure out the total length of the 
         mesurement with len(T) and the sample rate. 
     """
-    # Read the tab-separated text file. The first line becomes the column names. 
-    # Would be this for us: (Time	ECG I	ECG II	Sys BP	Dia BP)
-    df = pd.read_csv(DATA_DIR / file_name, sep="\t")
+    # Read the text file: tabs between the columns in .xls, commas in .csv.
+    # The first line becomes the column names, e.g. (Time	ECG I	ECG II	Sys BP	Dia BP)
+    sep = "," if str(file_name).lower().endswith(".csv") else "\t"
+    df = pd.read_csv(DATA_DIR / file_name, sep=sep)
 
     # The extra header lines inside the file end up as rows where the "Time"
     # column contains the text "Time". Keep only the rows that are NOT such a
-    # header, and turn all values into numbers (they were read as text)
-    df = df[df["Time"] != "Time"].astype(float)
+    # header, and turn all values into numbers (they were read as text).
+    # astype(str) so this also works when Time was already read as numbers (no extra headers)
+    df = df[df["Time"].astype(str) != "Time"].astype(float)
 
     # After removing rows, the row numbers have holes in them (0, 1, 2, 5, 6, ...).
     # reset_index numbers the rows again from 0 without holes
@@ -113,7 +128,7 @@ def load_all_subjects(fs):
         fs : sampling frequency of the recordings [Hz] (float) \n 
         This function requiers that all mesuremnts have the same sampling freqency
 
-        Loads every *_Export.xls file in DataFolder.
+        Loads every *_Export.xls and *_Export.csv file in DataFolder (data_files).
         Returns a dictionary where the key is the subject name and the value is
         its DataFrame, e.g. {"subj 1.1.0211_Export": DataFrame, ...}
         Dictionary are just the file path name and the corresponding dataFrame. 
@@ -121,7 +136,7 @@ def load_all_subjects(fs):
     subjects = {} # dictionary placeholder
 
     # glob finds all files whose name matches the pattern so just looks for ending with "Expoer.xls" and the sort just sorts it.
-    for file in sorted(DATA_DIR.glob("*_Export.xls")):
+    for file in data_files():
         # file.stem is the file name without ".xls", file.name is with it
         subjects[file.stem] = load_data(file.name, fs)
 
@@ -419,7 +434,7 @@ def choose_subject():
                 ...                       # you typed q
             df = load_data(file.name, fs)
     """
-    files = sorted(DATA_DIR.glob("*_Export.xls"))
+    files = data_files()
 
     # Keep asking until you give a valid answer
     while True:
@@ -473,8 +488,8 @@ if __name__ == "__main__":
         t = df["Time"].to_numpy()          # time axis [s]
 
         # .to_numpy() turns a column of the table into a plain numpy array
-        ecg_lead_1 = df["ECG I"].to_numpy() * V_mV_conversion     # [V] -> [mV]
-        ecg_lead_2 = df["ECG II"].to_numpy() * V_mV_conversion    # [V] -> [mV]
+   #     ecg_lead_1 = df["ECG I"].to_numpy() * V_mV_conversion     # [V] -> [mV]
+  #      ecg_lead_2 = df["ECG II"].to_numpy() * V_mV_conversion    # [V] -> [mV]
 
         # --- Blood pressure ---
         bp = df["Sys BP"].to_numpy() * adc_finapres               # [V] -> [mmHg]
@@ -492,8 +507,8 @@ if __name__ == "__main__":
 
         # --- Filter the ECG signals ---
         # Lead I is multiplied by -1 (flipped upside down) so its R-peaks point up
-        ecg_lead_1_processed = -ecg_processing(ecg_lead_1, fs)
-        ecg_lead_2_processed = ecg_processing(ecg_lead_2, fs)
+     #   ecg_lead_1_processed = -ecg_processing(ecg_lead_1, fs)
+     #   ecg_lead_2_processed = ecg_processing(ecg_lead_2, fs)
 
         # --- Plot: three plots above each other with a shared time axis ---
         # sharex=True: zooming in one plot zooms in all three
